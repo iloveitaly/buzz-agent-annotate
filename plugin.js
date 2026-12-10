@@ -51,7 +51,7 @@ function createComposerBridge() {
     }
   }
   function observeFocusIn(target) {
-    if (!(target instanceof Node)) return;
+    if (typeof Node === "undefined" || !(target instanceof Node)) return;
     for (const handle of handles.values()) {
       const container = composerContainer(handle.getElement());
       if (container && container.contains(target)) {
@@ -69,7 +69,7 @@ function createComposerBridge() {
   function resolveActiveTarget(ctx) {
     const activeEl = typeof document !== "undefined" ? document.activeElement : null;
     const focus = ctx.reflect.get("conversationFocus")?.snapshot();
-    if (activeEl instanceof Node) {
+    if (typeof Node !== "undefined" && activeEl instanceof Node) {
       const sorted = [...handles.values()].sort(
         (a, b) => Number(Boolean(b.threadRootId)) - Number(Boolean(a.threadRootId))
       );

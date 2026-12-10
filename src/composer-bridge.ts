@@ -99,7 +99,7 @@ export function createComposerBridge() {
   }
 
   function observeFocusIn(target: EventTarget | null): void {
-    if (!(target instanceof Node)) return;
+    if (typeof Node === "undefined" || !(target instanceof Node)) return;
     for (const handle of handles.values()) {
       const container = composerContainer(handle.getElement());
       if (container && container.contains(target)) {
@@ -131,7 +131,7 @@ export function createComposerBridge() {
     const focus = ctx.reflect.get("conversationFocus")?.snapshot();
 
     // 1. If keyboard focus is directly inside a mounted composer container, use it immediately.
-    if (activeEl instanceof Node) {
+    if (typeof Node !== "undefined" && activeEl instanceof Node) {
       // Check thread composers first since an inline thread sheet sits inside the main workspace.
       const sorted = [...handles.values()].sort(
         (a, b) => Number(Boolean(b.threadRootId)) - Number(Boolean(a.threadRootId)),

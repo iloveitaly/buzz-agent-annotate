@@ -1,0 +1,65 @@
+import { describe, expect, it, vi } from "vitest";
+import type { BuzzContext } from "../src/buzz-types";
+
+describe("built plugin.js contract", () => {
+  it("exports inject & apply and registers QuickView, shortcut, composer bridge, and message action", async () => {
+    // @ts-expect-error Built artifact checked at runtime.
+    const mod = (await import("../plugin.js")) as {
+      inject: readonly string[];
+      apply: (ctx: BuzzContext) => void;
+    };
+
+    expect(mod.inject).toEqual([
+      "react",
+      "relay",
+      "conversation",
+      "shortcuts",
+      "pages",
+    ]);
+
+    const registerTool = vi.fn();
+    const registerMessageAction = vi.fn();
+    const registerShortcut = vi.fn();
+    const registerQuickView = vi.fn();
+    const openQuickView = vi.fn();
+
+    const ctx: BuzzContext = {
+      react: {
+        createElement: vi.fn(),
+        Fragment: Symbol("Fragment"),
+        useState: vi.fn(),
+        useEffect: vi.fn(),
+        useRef: vi.fn(),
+        useMemo: vi.fn(),
+        useCallback: vi.fn(),
+      },
+      relay: { snapshot: () => ({ status: "disconnected" }) },
+      conversation: { registerTool, registerMessageAction },
+      shortcuts: { register: registerShortcut },
+      pages: { registerQuickView, openQuickView },
+      effect: vi.fn(),
+      reflect: {
+        get: vi.fn(() => undefined) as BuzzContext["reflect"]["get"],
+      },
+    };
+
+    mod.apply(ctx);
+
+    expect(registerTool).toHaveBeenCalledTimes(1);
+    expect(registerMessageAction).toHaveBeenCalledTimes(1);
+    expect(registerQuickView).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "annotate-message" }),
+    );
+    expect(registerShortcut).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: "annotate-latest",
+        allowInEditable: true,
+      }),
+    );
+
+    // Triggering the shortcut opens the registered QuickView.
+    const shortcut = registerShortcut.mock.calls[0]?.[0] as { run: () => void };
+    shortcut.run();
+    expect(openQuickView).toHaveBeenCalledWith("annotate-message");
+  });
+});
