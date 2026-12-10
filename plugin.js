@@ -567,6 +567,37 @@ var ANNOTATE_STYLES = `
   font-size: var(--type-size-14, 14px);
 }
 
+.ba-picker-detail {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: var(--type-size-12, 12px);
+  color: var(--text-subtle, #777);
+  margin-top: 2px;
+}
+
+.ba-filter-bar {
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border-subtle, rgba(128, 128, 128, 0.2));
+  flex-shrink: 0;
+}
+
+.ba-filter-input {
+  width: 100%;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border-prominent, rgba(128, 128, 128, 0.35));
+  background: var(--surface-panel, transparent);
+  color: var(--text-standard, inherit);
+  font-family: inherit;
+  font-size: var(--type-size-14, 14px);
+  outline: none;
+}
+
+.ba-filter-input:focus {
+  border-color: var(--affordance-accent, #3b82f6);
+}
+
 .ba-preview-pre {
   margin: 0;
   padding: 14px 16px;
@@ -609,147 +640,6 @@ var ANNOTATE_STYLES = `
   flex-shrink: 0;
 }
 `;
-
-// src/messages.ts
-var HEX_64 = /^[0-9a-f]{64}$/;
-var MESSAGE_KINDS = [9, 40002];
-var EDIT_KIND = 40003;
-var DELETE_KIND = 5;
-function tagValue(event, name) {
-  return event.tags.find((tag) => tag[0] === name)?.[1];
-}
-function threadRootOf(event) {
-  const eTags = event.tags.filter((tag) => tag[0] === "e" && HEX_64.test(tag[1] ?? ""));
-  const explicitRoot = eTags.find((tag) => tag[3] === "root")?.[1];
-  if (explicitRoot) return explicitRoot;
-  const replyTag = eTags.find((tag) => tag[3] === "reply")?.[1];
-  if (replyTag) return replyTag;
-  return eTags[0]?.[1];
-}
-function resolveAuthorName(session, pubkey) {
-  const profile = session.profiles?.snapshot()?.get(pubkey);
-  const name = profile?.displayName?.trim() || profile?.name?.trim() || `${pubkey.slice(0, 8)}\u2026`;
-  return { name, isAgent: Boolean(profile?.isAgent) };
-}
-function materializeMessages(rawMessages, editEvents, deleteEvents, session, target) {
-  const deletedIds = /* @__PURE__ */ new Set();
-  for (const del of deleteEvents) {
-    if (del.kind !== DELETE_KIND) continue;
-    for (const tag of del.tags) {
-      if (tag[0] === "e" && tag[1]) deletedIds.add(tag[1]);
-    }
-  }
-  const latestEdit = /* @__PURE__ */ new Map();
-  for (const edit of editEvents) {
-    if (edit.kind !== EDIT_KIND) continue;
-    const originalId = tagValue(edit, "e");
-    if (!originalId) continue;
-    const prev = latestEdit.get(originalId);
-    if (!prev || edit.created_at >= prev.created_at) {
-      latestEdit.set(originalId, edit);
-    }
-  }
-  const byId = /* @__PURE__ */ new Map();
-  for (const event of rawMessages) {
-    if (!MESSAGE_KINDS.includes(event.kind)) continue;
-    if (deletedIds.has(event.id)) continue;
-    if (tagValue(event, "h") !== target.channelId) continue;
-    byId.set(event.id, event);
-  }
-  const filtered = [];
-  for (const event of byId.values()) {
-    const root = threadRootOf(event);
-    if (target.threadId) {
-      const isRoot = event.id === target.threadId;
-      const isReplyInThread = root === target.threadId;
-      if (!isRoot && !isReplyInThread) continue;
-    } else {
-      const isCopy = Boolean(tagValue(event, "buzz:copy-of"));
-      if (root && !isCopy) continue;
-    }
-    const edit = latestEdit.get(event.id);
-    const content = (edit ? edit.content : event.content).trim();
-    if (!content) continue;
-    const { name, isAgent } = resolveAuthorName(session, event.pubkey);
-    filtered.push({
-      id: event.id,
-      channelId: target.channelId,
-      ...target.threadId ? { threadRootId: target.threadId } : {},
-      authorId: event.pubkey,
-      authorName: name,
-      isAgent,
-      createdAt: event.created_at,
-      content
-    });
-  }
-  filtered.sort((a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id));
-  return filtered;
-}
-async function loadConversationMessages(session, target, options) {
-  const limit = options?.limit ?? 60;
-  const signal = options?.signal;
-  const filters = target.threadId ? [
-    {
-      ids: [target.threadId],
-      kinds: MESSAGE_KINDS,
-      "#h": [target.channelId],
-      limit: 1
-    },
-    {
-      kinds: MESSAGE_KINDS,
-      "#h": [target.channelId],
-      "#e": [target.threadId],
-      limit
-    },
-    {
-      kinds: [EDIT_KIND, DELETE_KIND],
-      "#h": [target.channelId],
-      limit: 100
-    }
-  ] : [
-    {
-      kinds: MESSAGE_KINDS,
-      "#h": [target.channelId],
-      limit
-    },
-    {
-      kinds: [EDIT_KIND, DELETE_KIND],
-      "#h": [target.channelId],
-      limit: 100
-    }
-  ];
-  const events = await session.read(filters, signal ? { signal } : void 0);
-  const rawMessages = events.filter((e) => MESSAGE_KINDS.includes(e.kind));
-  const edits = events.filter((e) => e.kind === EDIT_KIND);
-  const deletes = events.filter((e) => e.kind === DELETE_KIND);
-  return materializeMessages(rawMessages, edits, deletes, session, target);
-}
-function resolveReplyMentions(targetMessage, composerHandle, viewerPubkey) {
-  const keys = /* @__PURE__ */ new Set();
-  if (composerHandle) {
-    for (const recipient of composerHandle.audienceRecipients) {
-      if (HEX_64.test(recipient.pubkey)) keys.add(recipient.pubkey);
-    }
-    for (const recipient of composerHandle.recipients) {
-      if (HEX_64.test(recipient.pubkey)) keys.add(recipient.pubkey);
-    }
-  }
-  if (keys.size === 0 && targetMessage?.isAgent && targetMessage.authorId !== viewerPubkey && HEX_64.test(targetMessage.authorId)) {
-    keys.add(targetMessage.authorId);
-  }
-  return [...keys];
-}
-async function sendConsolidatedReply(session, target, content, mentions) {
-  if (target.threadId) {
-    return await session.messages.reply(
-      target.channelId,
-      target.threadId,
-      content,
-      mentions
-    );
-  }
-  return await session.messages.send(target.channelId, content, mentions);
-}
 
 // src/model.ts
 var HEADING_RE = /^(#{1,6})\s+\S/;
@@ -962,6 +852,279 @@ function summarizeMessage(content, maxLength = 96) {
   return cleaned.length > maxLength ? `${cleaned.slice(0, maxLength - 1)}\u2026` : cleaned;
 }
 
+// src/messages.ts
+var HEX_64 = /^[0-9a-f]{64}$/;
+var MESSAGE_KINDS = [9, 40002];
+var EDIT_KIND = 40003;
+var DELETE_KIND = 5;
+function tagValue(event, name) {
+  return event.tags.find((tag) => tag[0] === name)?.[1];
+}
+function threadRootOf(event) {
+  const eTags = event.tags.filter((tag) => tag[0] === "e" && HEX_64.test(tag[1] ?? ""));
+  const explicitRoot = eTags.find((tag) => tag[3] === "root")?.[1];
+  if (explicitRoot) return explicitRoot;
+  const replyTag = eTags.find((tag) => tag[3] === "reply")?.[1];
+  if (replyTag) return replyTag;
+  return eTags[0]?.[1];
+}
+function resolveAuthorName(session, pubkey) {
+  const profile = session.profiles?.snapshot()?.get(pubkey);
+  const name = profile?.displayName?.trim() || profile?.name?.trim() || `${pubkey.slice(0, 8)}\u2026`;
+  return { name, isAgent: Boolean(profile?.isAgent) };
+}
+function materializeMessages(rawMessages, editEvents, deleteEvents, session, target) {
+  const deletedIds = /* @__PURE__ */ new Set();
+  for (const del of deleteEvents) {
+    if (del.kind !== DELETE_KIND) continue;
+    for (const tag of del.tags) {
+      if (tag[0] === "e" && tag[1]) deletedIds.add(tag[1]);
+    }
+  }
+  const latestEdit = /* @__PURE__ */ new Map();
+  for (const edit of editEvents) {
+    if (edit.kind !== EDIT_KIND) continue;
+    const originalId = tagValue(edit, "e");
+    if (!originalId) continue;
+    const prev = latestEdit.get(originalId);
+    if (!prev || edit.created_at >= prev.created_at) {
+      latestEdit.set(originalId, edit);
+    }
+  }
+  const byId = /* @__PURE__ */ new Map();
+  for (const event of rawMessages) {
+    if (!MESSAGE_KINDS.includes(event.kind)) continue;
+    if (deletedIds.has(event.id)) continue;
+    if (tagValue(event, "h") !== target.channelId) continue;
+    byId.set(event.id, event);
+  }
+  const filtered = [];
+  for (const event of byId.values()) {
+    const root = threadRootOf(event);
+    if (target.threadId) {
+      const isRoot = event.id === target.threadId;
+      const isReplyInThread = root === target.threadId;
+      if (!isRoot && !isReplyInThread) continue;
+    } else {
+      const isCopy = Boolean(tagValue(event, "buzz:copy-of"));
+      if (root && !isCopy) continue;
+    }
+    const edit = latestEdit.get(event.id);
+    const content = (edit ? edit.content : event.content).trim();
+    if (!content) continue;
+    const { name, isAgent } = resolveAuthorName(session, event.pubkey);
+    filtered.push({
+      id: event.id,
+      channelId: target.channelId,
+      ...target.threadId ? { threadRootId: target.threadId } : {},
+      authorId: event.pubkey,
+      authorName: name,
+      isAgent,
+      createdAt: event.created_at,
+      content
+    });
+  }
+  filtered.sort((a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id));
+  return filtered;
+}
+async function loadConversationMessages(session, target, options) {
+  const limit = options?.limit ?? 60;
+  const signal = options?.signal;
+  const filters = target.threadId ? [
+    {
+      ids: [target.threadId],
+      kinds: MESSAGE_KINDS,
+      "#h": [target.channelId],
+      limit: 1
+    },
+    {
+      kinds: MESSAGE_KINDS,
+      "#h": [target.channelId],
+      "#e": [target.threadId],
+      limit
+    },
+    {
+      kinds: [EDIT_KIND, DELETE_KIND],
+      "#h": [target.channelId],
+      limit: 100
+    }
+  ] : [
+    {
+      kinds: MESSAGE_KINDS,
+      "#h": [target.channelId],
+      limit
+    },
+    {
+      kinds: [EDIT_KIND, DELETE_KIND],
+      "#h": [target.channelId],
+      limit: 100
+    }
+  ];
+  const events = await session.read(filters, signal ? { signal } : void 0);
+  const rawMessages = events.filter((e) => MESSAGE_KINDS.includes(e.kind));
+  const edits = events.filter((e) => e.kind === EDIT_KIND);
+  const deletes = events.filter((e) => e.kind === DELETE_KIND);
+  return materializeMessages(rawMessages, edits, deletes, session, target);
+}
+function materializeChannelThreads(rawMessages, editEvents, deleteEvents, session, channelId) {
+  const deletedIds = /* @__PURE__ */ new Set();
+  for (const del of deleteEvents) {
+    if (del.kind !== DELETE_KIND) continue;
+    for (const tag of del.tags) {
+      if (tag[0] === "e" && tag[1]) deletedIds.add(tag[1]);
+    }
+  }
+  const latestEdit = /* @__PURE__ */ new Map();
+  for (const edit of editEvents) {
+    if (edit.kind !== EDIT_KIND) continue;
+    const originalId = tagValue(edit, "e");
+    if (!originalId) continue;
+    const prev = latestEdit.get(originalId);
+    if (!prev || edit.created_at >= prev.created_at) {
+      latestEdit.set(originalId, edit);
+    }
+  }
+  const byId = /* @__PURE__ */ new Map();
+  for (const event of rawMessages) {
+    if (!MESSAGE_KINDS.includes(event.kind)) continue;
+    if (deletedIds.has(event.id)) continue;
+    if (tagValue(event, "h") !== channelId) continue;
+    byId.set(event.id, event);
+  }
+  const contentOf = (event) => (latestEdit.get(event.id)?.content ?? event.content).trim();
+  const repliesByRoot = /* @__PURE__ */ new Map();
+  for (const event of byId.values()) {
+    const root = threadRootOf(event);
+    if (!root) continue;
+    if (tagValue(event, "buzz:copy-of")) continue;
+    if (!contentOf(event)) continue;
+    const list = repliesByRoot.get(root) ?? [];
+    list.push(event);
+    repliesByRoot.set(root, list);
+  }
+  const summaries = [];
+  for (const [rootId, replies] of repliesByRoot.entries()) {
+    replies.sort((a, b) => b.created_at - a.created_at || b.id.localeCompare(a.id));
+    const latest = replies[0];
+    if (!latest) continue;
+    const rootEvent = byId.get(rootId);
+    const rootContent = rootEvent ? contentOf(rootEvent) : "";
+    const rootAuthor = rootEvent ? resolveAuthorName(session, rootEvent.pubkey).name : "Thread";
+    const latestAuthor = resolveAuthorName(session, latest.pubkey).name;
+    const latestContent = contentOf(latest);
+    summaries.push({
+      channelId,
+      threadId: rootId,
+      rootAuthorName: rootAuthor,
+      rootPreview: rootContent ? summarizeMessage(rootContent, 88) : summarizeMessage(latestContent, 88),
+      latestAuthorName: latestAuthor,
+      latestPreview: summarizeMessage(latestContent, 88),
+      replyCount: replies.length,
+      lastActivityAt: latest.created_at
+    });
+  }
+  summaries.sort(
+    (a, b) => b.lastActivityAt - a.lastActivityAt || b.threadId.localeCompare(a.threadId)
+  );
+  return summaries;
+}
+async function loadChannelThreads(session, channelId, options) {
+  const signal = options?.signal;
+  const events = await session.read(
+    [
+      { kinds: MESSAGE_KINDS, "#h": [channelId], limit: 200 },
+      { kinds: [EDIT_KIND, DELETE_KIND], "#h": [channelId], limit: 150 }
+    ],
+    signal ? { signal } : void 0
+  );
+  const rawMessages = events.filter((e) => MESSAGE_KINDS.includes(e.kind));
+  const edits = events.filter((e) => e.kind === EDIT_KIND);
+  const deletes = events.filter((e) => e.kind === DELETE_KIND);
+  const presentIds = new Set(rawMessages.map((e) => e.id));
+  const missingRootIds = [
+    ...new Set(
+      rawMessages.map((e) => threadRootOf(e)).filter((id) => Boolean(id && !presentIds.has(id)))
+    )
+  ].slice(0, 30);
+  let allMessages = rawMessages;
+  if (missingRootIds.length > 0) {
+    try {
+      const roots = await session.read(
+        [{ ids: missingRootIds, kinds: MESSAGE_KINDS, "#h": [channelId], limit: missingRootIds.length }],
+        signal ? { signal } : void 0
+      );
+      allMessages = [...rawMessages, ...roots.filter((e) => MESSAGE_KINDS.includes(e.kind))];
+    } catch {
+    }
+  }
+  const threads = materializeChannelThreads(allMessages, edits, deletes, session, channelId);
+  const channelList = session.channels?.list?.()?.channels ?? [];
+  const currentChannel = channelList.find((c) => c.id === channelId);
+  const currentLabel = channelDisplayName(currentChannel, channelId);
+  const items = [
+    {
+      kind: "channel-timeline",
+      channelId,
+      label: `${currentLabel} (main timeline)`,
+      detail: "Top-level messages in this conversation",
+      ...currentChannel?.lastMessageAt ? { lastActivityAt: currentChannel.lastMessageAt } : {}
+    },
+    ...threads.map(
+      (thread) => ({
+        kind: "thread",
+        channelId,
+        threadId: thread.threadId,
+        label: thread.rootPreview,
+        detail: `${thread.latestAuthorName}: ${thread.latestPreview}`,
+        replyCount: thread.replyCount,
+        lastActivityAt: thread.lastActivityAt
+      })
+    )
+  ];
+  const otherChannels = channelList.filter((c) => c.id !== channelId && !c.archived && !c.system).sort((a, b) => (b.lastMessageAt ?? 0) - (a.lastMessageAt ?? 0)).slice(0, 25);
+  for (const ch of otherChannels) {
+    items.push({
+      kind: "other-channel",
+      channelId: ch.id,
+      label: channelDisplayName(ch, ch.id),
+      detail: ch.solo ? "Solo chat" : ch.kind === "dm" ? "Direct message" : "Channel",
+      ...ch.lastMessageAt ? { lastActivityAt: ch.lastMessageAt } : {}
+    });
+  }
+  return items;
+}
+function channelDisplayName(channel, fallbackId) {
+  const name = channel?.name?.trim();
+  if (name) return channel?.solo || channel?.kind === "dm" ? name : `#${name}`;
+  return `#${fallbackId.slice(0, 12)}`;
+}
+function resolveReplyMentions(targetMessage, composerHandle, viewerPubkey) {
+  const keys = /* @__PURE__ */ new Set();
+  if (composerHandle) {
+    for (const recipient of composerHandle.audienceRecipients) {
+      if (HEX_64.test(recipient.pubkey)) keys.add(recipient.pubkey);
+    }
+    for (const recipient of composerHandle.recipients) {
+      if (HEX_64.test(recipient.pubkey)) keys.add(recipient.pubkey);
+    }
+  }
+  if (keys.size === 0 && targetMessage?.isAgent && targetMessage.authorId !== viewerPubkey && HEX_64.test(targetMessage.authorId)) {
+    keys.add(targetMessage.authorId);
+  }
+  return [...keys];
+}
+async function sendConsolidatedReply(session, target, content, mentions) {
+  if (target.threadId) {
+    return await session.messages.reply(
+      target.channelId,
+      target.threadId,
+      content,
+      mentions
+    );
+  }
+  return await session.messages.send(target.channelId, content, mentions);
+}
+
 // src/ui.ts
 function relativeTime(unixSeconds) {
   const diff = Math.max(0, Math.floor(Date.now() / 1e3) - unixSeconds);
@@ -970,24 +1133,41 @@ function relativeTime(unixSeconds) {
   if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
   return `${Math.floor(diff / 86400)}d ago`;
 }
+function targetKey(target) {
+  if (!target) return "";
+  return `${target.channelId}::${target.threadId ?? ""}`;
+}
+function sameTarget(a, b) {
+  if (!a || a.channelId !== b.channelId) return false;
+  if (b.kind === "thread") return a.threadId === b.threadId;
+  return !a.threadId;
+}
 function createAnnotateQuickView(ctx, bridge, consumeRequest) {
   const React = ctx.react;
   const h = React.createElement;
   return function AnnotateQuickView({ close }) {
     const initialRequest = React.useMemo(() => consumeRequest(), []);
     const [target, setTarget] = React.useState(
-      initialRequest?.target
+      () => initialRequest?.target ?? bridge.resolveActiveTarget(ctx)
     );
     const [loading, setLoading] = React.useState(true);
     const [loadError, setLoadError] = React.useState(null);
     const [messages, setMessages] = React.useState([]);
     const [messageIndex, setMessageIndex] = React.useState(0);
-    const [mode, setMode] = React.useState("annotate");
+    const [mode, setMode] = React.useState(
+      initialRequest?.initialMode ?? "annotate"
+    );
     const [pickerIndex, setPickerIndex] = React.useState(0);
+    const [threadsLoading, setThreadsLoading] = React.useState(false);
+    const [threadsError, setThreadsError] = React.useState(null);
+    const [threadChoices, setThreadChoices] = React.useState([]);
+    const [threadIndex, setThreadIndex] = React.useState(0);
+    const [threadFilter, setThreadFilter] = React.useState("");
+    const [filteringThreads, setFilteringThreads] = React.useState(false);
     const [cursorLine, setCursorLine] = React.useState(0);
     const [visualAnchor, setVisualAnchor] = React.useState(null);
     const [annotationsByMessage, setAnnotationsByMessage] = React.useState({});
-    const [generalComment, setGeneralComment] = React.useState("");
+    const [generalByTarget, setGeneralByTarget] = React.useState({});
     const [editor, setEditor] = React.useState(null);
     const [editorText, setEditorText] = React.useState("");
     const [status, setStatus] = React.useState(null);
@@ -995,57 +1175,78 @@ function createAnnotateQuickView(ctx, bridge, consumeRequest) {
     const [busy, setBusy] = React.useState(false);
     const rootRef = React.useRef(null);
     const textareaRef = React.useRef(null);
+    const filterInputRef = React.useRef(null);
     const lineRefs = React.useRef({});
     const pendingChordRef = React.useRef(null);
+    const initialLoadRef = React.useRef(true);
+    const activeKey = targetKey(target);
+    const generalComment = generalByTarget[activeKey] ?? "";
     const currentMessage = messages[messageIndex];
     const parsedLines = React.useMemo(
       () => parseMessageLines(currentMessage?.content ?? ""),
       [currentMessage?.content]
     );
     const currentAnnotations = currentMessage ? annotationsByMessage[currentMessage.id] ?? [] : [];
-    const totalNotes = countAllAnnotations(annotationsByMessage, generalComment);
+    const activeTargetNotes = React.useMemo(() => {
+      let count = generalComment.trim() ? 1 : 0;
+      for (const msg of messages) {
+        count += (annotationsByMessage[msg.id] ?? []).length;
+      }
+      return count;
+    }, [messages, annotationsByMessage, generalComment]);
+    const totalUnsavedNotes = React.useMemo(() => {
+      const anyGeneral = Object.values(generalByTarget).some((v) => v.trim().length > 0);
+      return countAllAnnotations(annotationsByMessage, anyGeneral ? "x" : "");
+    }, [annotationsByMessage, generalByTarget]);
     const payload = React.useMemo(
       () => formatDraftPayload(messages, annotationsByMessage, generalComment),
       [messages, annotationsByMessage, generalComment]
     );
+    const filteredThreadChoices = React.useMemo(() => {
+      const q = threadFilter.trim().toLowerCase();
+      if (!q) return threadChoices;
+      return threadChoices.filter(
+        (item) => item.label.toLowerCase().includes(q) || item.detail.toLowerCase().includes(q)
+      );
+    }, [threadChoices, threadFilter]);
     React.useEffect(() => {
-      const resolvedTarget = initialRequest?.target ?? bridge.resolveActiveTarget(ctx);
-      if (!resolvedTarget) {
+      const isInitial = initialLoadRef.current;
+      initialLoadRef.current = false;
+      if (!target) {
         setLoading(false);
         setLoadError("Open a channel, Solo chat, DM, or thread first.");
         return;
       }
-      setTarget(resolvedTarget);
       const connection = ctx.relay.snapshot();
       if (connection.status !== "ready" || !connection.session) {
         setLoading(false);
         setLoadError("Buzz is not connected to a community relay yet.");
         return;
       }
+      setLoading(true);
+      setLoadError(null);
       const abort = new AbortController();
       void (async () => {
         try {
-          let loaded = await loadConversationMessages(
-            connection.session,
-            resolvedTarget,
-            { signal: abort.signal }
-          );
-          if (initialRequest?.fallbackMessage && !loaded.some((m) => m.id === initialRequest.fallbackMessage.id)) {
+          let loaded = await loadConversationMessages(connection.session, target, {
+            signal: abort.signal
+          });
+          if (isInitial && initialRequest?.fallbackMessage && !loaded.some((m) => m.id === initialRequest.fallbackMessage.id)) {
             loaded = [initialRequest.fallbackMessage, ...loaded];
           }
           if (abort.signal.aborted) return;
           setMessages(loaded);
           if (!loaded.length) {
             setLoadError(
-              resolvedTarget.threadId ? "No messages found in this thread." : "No messages found in this conversation."
+              target.threadId ? "No messages found in this thread." : "No messages found in this conversation."
             );
           } else {
-            const preferredIdx = initialRequest?.preferredMessageId ? loaded.findIndex((m) => m.id === initialRequest.preferredMessageId) : -1;
+            const preferredIdx = isInitial && initialRequest?.preferredMessageId ? loaded.findIndex((m) => m.id === initialRequest.preferredMessageId) : -1;
             const startIdx = preferredIdx >= 0 ? preferredIdx : 0;
             setMessageIndex(startIdx);
             setPickerIndex(startIdx);
-            const firstLines = parseMessageLines(loaded[startIdx].content);
-            setCursorLine(firstContentLine(firstLines));
+            setVisualAnchor(null);
+            setCursorLine(firstContentLine(parseMessageLines(loaded[startIdx].content)));
           }
         } catch (err) {
           if (abort.signal.aborted) return;
@@ -1057,7 +1258,44 @@ function createAnnotateQuickView(ctx, bridge, consumeRequest) {
         }
       })();
       return () => abort.abort();
-    }, []);
+    }, [activeKey]);
+    React.useEffect(() => {
+      if (mode !== "threads" || !target?.channelId) return;
+      const connection = ctx.relay.snapshot();
+      if (connection.status !== "ready" || !connection.session) {
+        setThreadsError("Buzz is not connected to a community relay yet.");
+        return;
+      }
+      setThreadsLoading(true);
+      setThreadsError(null);
+      const abort = new AbortController();
+      void (async () => {
+        try {
+          const items = await loadChannelThreads(
+            connection.session,
+            target.channelId,
+            { signal: abort.signal }
+          );
+          if (abort.signal.aborted) return;
+          setThreadChoices(items);
+          const currentIdx = items.findIndex((item) => sameTarget(target, item));
+          setThreadIndex(currentIdx >= 0 ? currentIdx : 0);
+        } catch (err) {
+          if (abort.signal.aborted) return;
+          setThreadsError(
+            err instanceof Error ? err.message : "Could not load threads."
+          );
+        } finally {
+          if (!abort.signal.aborted) setThreadsLoading(false);
+        }
+      })();
+      return () => abort.abort();
+    }, [mode, target?.channelId]);
+    React.useEffect(() => {
+      if (threadIndex >= filteredThreadChoices.length) {
+        setThreadIndex(Math.max(0, filteredThreadChoices.length - 1));
+      }
+    }, [filteredThreadChoices.length, threadIndex]);
     React.useEffect(() => {
       if (mode !== "annotate") return;
       const el = lineRefs.current[cursorLine];
@@ -1072,10 +1310,12 @@ function createAnnotateQuickView(ctx, bridge, consumeRequest) {
           area.focus();
           area.setSelectionRange(area.value.length, area.value.length);
         }
+      } else if (mode === "threads" && filteringThreads) {
+        filterInputRef.current?.focus();
       } else {
         rootRef.current?.focus();
       }
-    }, [editor, loading]);
+    }, [editor, loading, mode, filteringThreads]);
     const activeRange = () => visualAnchor !== null ? normalizeRange(visualAnchor, cursorLine) : [cursorLine, cursorLine];
     const selectMessage = (index) => {
       const clamped = Math.max(0, Math.min(messages.length - 1, index));
@@ -1088,6 +1328,30 @@ function createAnnotateQuickView(ctx, bridge, consumeRequest) {
       setConfirmDiscard(false);
       setCursorLine(firstContentLine(parseMessageLines(msg.content)));
       setMode("annotate");
+    };
+    const switchToTarget = (choice) => {
+      const nextTarget = {
+        ...target?.scope ? { scope: target.scope } : {},
+        channelId: choice.channelId,
+        ...choice.kind === "thread" ? { threadId: choice.threadId } : {}
+      };
+      setFilteringThreads(false);
+      setThreadFilter("");
+      setEditor(null);
+      setVisualAnchor(null);
+      setConfirmDiscard(false);
+      setStatus(null);
+      setTarget(nextTarget);
+      setMode("annotate");
+    };
+    const openThreadPicker = () => {
+      setEditor(null);
+      setVisualAnchor(null);
+      setThreadFilter("");
+      setFilteringThreads(false);
+      setConfirmDiscard(false);
+      setStatus(null);
+      setMode("threads");
     };
     const applyVerdict = (verdict, rangeOverride) => {
       if (!currentMessage) return;
@@ -1141,7 +1405,8 @@ function createAnnotateQuickView(ctx, bridge, consumeRequest) {
     const saveEditor = (overrideVerdict) => {
       if (!editor) return;
       if (editor.kind === "general") {
-        setGeneralComment(editorText.trim());
+        const nextText = editorText.trim();
+        setGeneralByTarget((prev) => ({ ...prev, [activeKey]: nextText }));
         setEditor(null);
         setStatus(null);
         return;
@@ -1220,7 +1485,7 @@ function createAnnotateQuickView(ctx, bridge, consumeRequest) {
         if (result.ok && result.mode === "clipboard") {
           setStatus({
             tone: "info",
-            text: "Composer unavailable \u2014 copied annotations to clipboard instead."
+            text: "That thread's composer isn't open \u2014 copied annotations to clipboard (or press \u2318\u21B5 to send directly to it)."
           });
           return;
         }
@@ -1261,11 +1526,11 @@ function createAnnotateQuickView(ctx, bridge, consumeRequest) {
       }
     };
     const requestClose = () => {
-      if (totalNotes > 0 && !confirmDiscard) {
+      if (totalUnsavedNotes > 0 && !confirmDiscard) {
         setConfirmDiscard(true);
         setStatus({
           tone: "warn",
-          text: `Discard ${totalNotes} unsaved ${totalNotes === 1 ? "note" : "notes"}? Press Esc/q again to discard, \u21E7\u21B5 to insert, or \u2318\u21B5 to send.`
+          text: `Discard ${totalUnsavedNotes} unsaved ${totalUnsavedNotes === 1 ? "note" : "notes"}? Press Esc/q again to discard, \u21E7\u21B5 to insert, or \u2318\u21B5 to send.`
         });
         return;
       }
@@ -1306,16 +1571,85 @@ function createAnnotateQuickView(ctx, bridge, consumeRequest) {
         }
         return;
       }
-      if (key === "Enter" && mod && !event.shiftKey) {
+      if (mode === "threads" && filteringThreads) {
+        if (key === "Escape") {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          setFilteringThreads(false);
+          return;
+        }
+        if (key === "ArrowDown") {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          setThreadIndex(
+            (i) => Math.min(Math.max(0, filteredThreadChoices.length - 1), i + 1)
+          );
+          return;
+        }
+        if (key === "ArrowUp") {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          setThreadIndex((i) => Math.max(0, i - 1));
+          return;
+        }
+        if (key === "Enter") {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          const picked = filteredThreadChoices[threadIndex];
+          if (picked) switchToTarget(picked);
+          return;
+        }
+        return;
+      }
+      if (key === "Enter" && mod && !event.shiftKey && mode !== "threads") {
         event.preventDefault();
         event.stopImmediatePropagation();
         void handleSend();
         return;
       }
-      if (key === "Enter" && event.shiftKey && !mod) {
+      if (key === "Enter" && event.shiftKey && !mod && mode !== "threads") {
         event.preventDefault();
         event.stopImmediatePropagation();
         void handleInsert();
+        return;
+      }
+      if (mode === "threads") {
+        if (key === "Escape" || key === "q" || key === "t") {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          if (messages.length > 0) {
+            setMode("annotate");
+          } else {
+            requestClose();
+          }
+          return;
+        }
+        if (key === "/") {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          setFilteringThreads(true);
+          return;
+        }
+        if (key === "j" || key === "ArrowDown") {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          setThreadIndex(
+            (i) => Math.min(Math.max(0, filteredThreadChoices.length - 1), i + 1)
+          );
+          return;
+        }
+        if (key === "k" || key === "ArrowUp") {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          setThreadIndex((i) => Math.max(0, i - 1));
+          return;
+        }
+        if (key === "Enter") {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          const picked = filteredThreadChoices[threadIndex];
+          if (picked) switchToTarget(picked);
+        }
         return;
       }
       if (mode === "preview") {
@@ -1337,6 +1671,12 @@ function createAnnotateQuickView(ctx, bridge, consumeRequest) {
           event.preventDefault();
           event.stopImmediatePropagation();
           setMode("annotate");
+          return;
+        }
+        if (key === "t") {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          openThreadPicker();
           return;
         }
         if (key === "j" || key === "ArrowDown") {
@@ -1517,6 +1857,12 @@ function createAnnotateQuickView(ctx, bridge, consumeRequest) {
         setMode("picker");
         return;
       }
+      if (key === "t") {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        openThreadPicker();
+        return;
+      }
       if (key === "C" && event.shiftKey) {
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -1556,16 +1902,16 @@ function createAnnotateQuickView(ctx, bridge, consumeRequest) {
           h(
             "span",
             { className: "ba-title" },
-            currentMessage ? `${currentMessage.authorName} \xB7 ${relativeTime(currentMessage.createdAt)}` : "Annotate message"
+            mode === "threads" ? "Switch thread or conversation" : currentMessage ? `${currentMessage.authorName} \xB7 ${relativeTime(currentMessage.createdAt)}` : "Annotate message"
           ),
-          h("span", { className: "ba-pill" }, scopeLabel),
-          messages.length > 1 ? h("span", { className: "ba-pill" }, `${messageIndex + 1} / ${messages.length}`) : null,
-          totalNotes > 0 ? h(
+          mode !== "threads" ? h("span", { className: "ba-pill" }, scopeLabel) : null,
+          mode !== "threads" && messages.length > 1 ? h("span", { className: "ba-pill" }, `${messageIndex + 1} / ${messages.length}`) : null,
+          activeTargetNotes > 0 ? h(
             "span",
             { className: "ba-pill ba-pill-accent" },
-            `${totalNotes} ${totalNotes === 1 ? "note" : "notes"}`
+            `${activeTargetNotes} ${activeTargetNotes === 1 ? "note" : "notes"}`
           ) : null,
-          visualAnchor !== null ? h(
+          visualAnchor !== null && mode === "annotate" ? h(
             "span",
             { className: "ba-pill ba-pill-visual" },
             `SELECT L${selFrom + 1}\u2013L${selTo + 1}`
@@ -1574,7 +1920,17 @@ function createAnnotateQuickView(ctx, bridge, consumeRequest) {
         h(
           "div",
           { className: "ba-header-actions" },
-          messages.length > 1 ? h(
+          h(
+            "button",
+            {
+              type: "button",
+              className: "ba-btn",
+              onClick: () => mode === "threads" ? setMode("annotate") : openThreadPicker()
+            },
+            mode === "threads" ? "Back " : "Threads ",
+            h("span", { className: "ba-kbd" }, "t")
+          ),
+          mode !== "threads" && messages.length > 1 ? h(
             "button",
             {
               type: "button",
@@ -1584,7 +1940,7 @@ function createAnnotateQuickView(ctx, bridge, consumeRequest) {
             "Replies ",
             h("span", { className: "ba-kbd" }, "r")
           ) : null,
-          h(
+          mode !== "threads" ? h(
             "button",
             {
               type: "button",
@@ -1593,8 +1949,8 @@ function createAnnotateQuickView(ctx, bridge, consumeRequest) {
             },
             generalComment ? "Edit general " : "General ",
             h("span", { className: "ba-kbd" }, "c")
-          ),
-          h(
+          ) : null,
+          mode !== "threads" ? h(
             "button",
             {
               type: "button",
@@ -1604,8 +1960,8 @@ function createAnnotateQuickView(ctx, bridge, consumeRequest) {
             },
             mode === "preview" ? "Back " : "Preview ",
             h("span", { className: "ba-kbd" }, "p")
-          ),
-          h(
+          ) : null,
+          mode !== "threads" ? h(
             "button",
             {
               type: "button",
@@ -1615,8 +1971,8 @@ function createAnnotateQuickView(ctx, bridge, consumeRequest) {
             },
             "Insert ",
             h("span", { className: "ba-kbd" }, "\u21E7\u21B5")
-          ),
-          h(
+          ) : null,
+          mode !== "threads" ? h(
             "button",
             {
               type: "button",
@@ -1626,14 +1982,54 @@ function createAnnotateQuickView(ctx, bridge, consumeRequest) {
             },
             "Send ",
             h("span", { className: "ba-kbd" }, "\u2318\u21B5")
-          )
+          ) : null
         )
       ),
+      // Filter bar in thread picker mode
+      mode === "threads" ? h(
+        "div",
+        { className: "ba-filter-bar" },
+        h("input", {
+          ref: filterInputRef,
+          type: "text",
+          className: "ba-filter-input",
+          value: threadFilter,
+          placeholder: "Press / to filter threads & conversations\u2026 (j/k move, Enter open, Esc back)",
+          onFocus: () => setFilteringThreads(true),
+          onBlur: () => setFilteringThreads(false),
+          onChange: (e) => setThreadFilter(e.target.value)
+        })
+      ) : null,
       // Main scrollable area
       h(
         "div",
         { className: "ba-body" },
-        loading ? h("div", { className: "ba-empty" }, "Loading latest message\u2026") : loadError ? h("div", { className: "ba-empty" }, loadError) : mode === "preview" ? h(
+        mode === "threads" ? threadsLoading ? h("div", { className: "ba-empty" }, "Loading threads in this channel\u2026") : threadsError ? h("div", { className: "ba-empty" }, threadsError) : !filteredThreadChoices.length ? h("div", { className: "ba-empty" }, "No matching threads or conversations.") : filteredThreadChoices.map((choice, idx) => {
+          const isCurrent = sameTarget(target, choice);
+          const badgeText = choice.kind === "thread" ? `Thread \xB7 ${choice.replyCount} ${choice.replyCount === 1 ? "reply" : "replies"}` : choice.kind === "channel-timeline" ? "Main timeline" : choice.detail;
+          return h(
+            "div",
+            {
+              key: `${choice.kind}:${choice.channelId}:${choice.kind === "thread" ? choice.threadId : ""}`,
+              className: "ba-picker-row",
+              "data-active": idx === threadIndex ? "true" : "false",
+              onClick: () => switchToTarget(choice)
+            },
+            h(
+              "div",
+              { className: "ba-picker-main" },
+              h(
+                "div",
+                { className: "ba-picker-meta" },
+                h("span", { className: "ba-pill" }, badgeText),
+                choice.lastActivityAt ? h("span", null, relativeTime(choice.lastActivityAt)) : null,
+                isCurrent ? h("span", { className: "ba-pill ba-pill-accent" }, "Current") : null
+              ),
+              h("div", { className: "ba-picker-preview" }, choice.label),
+              choice.kind === "thread" ? h("div", { className: "ba-picker-detail" }, choice.detail) : null
+            )
+          );
+        }) : loading ? h("div", { className: "ba-empty" }, "Loading latest message\u2026") : loadError ? h("div", { className: "ba-empty" }, loadError) : mode === "preview" ? h(
           "pre",
           { className: "ba-preview-pre" },
           payload || "(No annotations yet \u2014 press p or Esc to return.)"
@@ -1811,7 +2207,7 @@ function createAnnotateQuickView(ctx, bridge, consumeRequest) {
         })
       ),
       // General comment summary bar (when set and editor closed)
-      generalComment && !editor ? h(
+      mode !== "threads" && generalComment && !editor ? h(
         "div",
         {
           className: "ba-general-bar",
@@ -1832,7 +2228,7 @@ function createAnnotateQuickView(ctx, bridge, consumeRequest) {
             ariaLabel: "Clear general comment",
             onClick: (e) => {
               e.stopPropagation();
-              setGeneralComment("");
+              setGeneralByTarget((prev) => ({ ...prev, [activeKey]: "" }));
             }
           },
           "\xD7"
@@ -1914,17 +2310,24 @@ function createAnnotateQuickView(ctx, bridge, consumeRequest) {
       h(
         "footer",
         { className: "ba-footer" },
-        h("span", null, h("span", { className: "ba-kbd" }, "j/k"), " move"),
-        h("span", null, h("span", { className: "ba-kbd" }, "[[/]]"), " items"),
-        h("span", null, h("span", { className: "ba-kbd" }, "v"), " range"),
-        h("span", null, h("span", { className: "ba-kbd" }, "y"), "/", h("span", { className: "ba-kbd" }, "n"), " Yes/No"),
-        h("span", null, h("span", { className: "ba-kbd" }, "\u21B5"), " comment"),
-        h("span", null, h("span", { className: "ba-kbd" }, "c"), " general"),
-        h("span", null, h("span", { className: "ba-kbd" }, "d"), " remove"),
-        h("span", null, h("span", { className: "ba-kbd" }, "Tab"), " next note"),
-        h("span", null, h("span", { className: "ba-kbd" }, "\u21E7C"), " copy"),
-        h("span", null, h("span", { className: "ba-kbd" }, "\u21E7\u21B5"), " insert"),
-        h("span", null, h("span", { className: "ba-kbd" }, "\u2318\u21B5"), " send")
+        mode === "threads" ? [
+          h("span", { key: "jk" }, h("span", { className: "ba-kbd" }, "j/k"), " move"),
+          h("span", { key: "filter" }, h("span", { className: "ba-kbd" }, "/"), " filter"),
+          h("span", { key: "open" }, h("span", { className: "ba-kbd" }, "\u21B5"), " open thread"),
+          h("span", { key: "back" }, h("span", { className: "ba-kbd" }, "Esc"), " back")
+        ] : [
+          h("span", { key: "jk" }, h("span", { className: "ba-kbd" }, "j/k"), " move"),
+          h("span", { key: "sec" }, h("span", { className: "ba-kbd" }, "[[/]]"), " items"),
+          h("span", { key: "v" }, h("span", { className: "ba-kbd" }, "v"), " range"),
+          h("span", { key: "yn" }, h("span", { className: "ba-kbd" }, "y"), "/", h("span", { className: "ba-kbd" }, "n"), " Yes/No"),
+          h("span", { key: "ent" }, h("span", { className: "ba-kbd" }, "\u21B5"), " comment"),
+          h("span", { key: "c" }, h("span", { className: "ba-kbd" }, "c"), " general"),
+          h("span", { key: "d" }, h("span", { className: "ba-kbd" }, "d"), " remove"),
+          h("span", { key: "t" }, h("span", { className: "ba-kbd" }, "t"), " threads"),
+          h("span", { key: "r" }, h("span", { className: "ba-kbd" }, "r"), " replies"),
+          h("span", { key: "ins" }, h("span", { className: "ba-kbd" }, "\u21E7\u21B5"), " insert"),
+          h("span", { key: "snd" }, h("span", { className: "ba-kbd" }, "\u2318\u21B5"), " send")
+        ]
       )
     );
   };
@@ -1996,6 +2399,7 @@ function apply(ctx) {
     const resolvedTarget = request?.target ?? bridge.resolveActiveTarget(ctx);
     pendingRequest = resolvedTarget ? {
       target: resolvedTarget,
+      ...request?.initialMode ? { initialMode: request.initialMode } : {},
       ...request?.preferredMessageId ? { preferredMessageId: request.preferredMessageId } : {},
       ...request?.fallbackMessage ? { fallbackMessage: request.fallbackMessage } : {}
     } : void 0;
@@ -2012,13 +2416,22 @@ function apply(ctx) {
       })
     });
   }
+  const isApple = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "");
   ctx.shortcuts.register({
     id: "annotate-latest",
     title: "Annotate latest message",
-    binding: { key: "d", mod: true, shift: true },
+    binding: isApple ? { key: "r", ctrl: true } : { key: "d", mod: true, shift: true },
     order: 60,
     allowInEditable: true,
     run: () => openAnnotator()
+  });
+  ctx.shortcuts.register({
+    id: "annotate-pick-thread",
+    title: "Annotate another thread",
+    binding: isApple ? { key: "r", ctrl: true, shift: true } : { key: "d", mod: true, shift: true, alt: true },
+    order: 61,
+    allowInEditable: true,
+    run: () => openAnnotator({ initialMode: "threads" })
   });
   ctx.conversation.registerMessageAction?.({
     id: "annotate-message-action",

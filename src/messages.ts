@@ -1,7 +1,43 @@
 // Reads conversation/thread messages from the Buzz relay and sends consolidated replies.
-import type { RelayEvent, RelaySession } from "./buzz-types";
+import type { RelayChannelSummary, RelayEvent, RelaySession } from "./buzz-types";
 import type { ComposerHandle, ConversationTarget } from "./composer-bridge";
-import type { AnnotatableMessage } from "./model";
+import { type AnnotatableMessage, summarizeMessage } from "./model";
+
+export type ThreadSummary = Readonly<{
+  channelId: string;
+  threadId: string;
+  rootAuthorName: string;
+  rootPreview: string;
+  latestAuthorName: string;
+  latestPreview: string;
+  replyCount: number;
+  lastActivityAt: number;
+}>;
+
+export type SwitchableTarget =
+  | Readonly<{
+      kind: "channel-timeline";
+      channelId: string;
+      label: string;
+      detail: string;
+      lastActivityAt?: number;
+    }>
+  | Readonly<{
+      kind: "thread";
+      channelId: string;
+      threadId: string;
+      label: string;
+      detail: string;
+      replyCount: number;
+      lastActivityAt: number;
+    }>
+  | Readonly<{
+      kind: "other-channel";
+      channelId: string;
+      label: string;
+      detail: string;
+      lastActivityAt?: number;
+    }>;
 
 const HEX_64 = /^[0-9a-f]{64}$/;
 const MESSAGE_KINDS = [9, 40002];
@@ -153,6 +189,183 @@ export async function loadConversationMessages(
   const deletes = events.filter((e) => e.kind === DELETE_KIND);
 
   return materializeMessages(rawMessages, edits, deletes, session, target);
+}
+
+/** Groups recent channel events into active threads sorted by latest reply descending. */
+export function materializeChannelThreads(
+  rawMessages: readonly RelayEvent[],
+  editEvents: readonly RelayEvent[],
+  deleteEvents: readonly RelayEvent[],
+  session: RelaySession,
+  channelId: string,
+): readonly ThreadSummary[] {
+  const deletedIds = new Set<string>();
+  for (const del of deleteEvents) {
+    if (del.kind !== DELETE_KIND) continue;
+    for (const tag of del.tags) {
+      if (tag[0] === "e" && tag[1]) deletedIds.add(tag[1]);
+    }
+  }
+
+  const latestEdit = new Map<string, RelayEvent>();
+  for (const edit of editEvents) {
+    if (edit.kind !== EDIT_KIND) continue;
+    const originalId = tagValue(edit, "e");
+    if (!originalId) continue;
+    const prev = latestEdit.get(originalId);
+    if (!prev || edit.created_at >= prev.created_at) {
+      latestEdit.set(originalId, edit);
+    }
+  }
+
+  const byId = new Map<string, RelayEvent>();
+  for (const event of rawMessages) {
+    if (!MESSAGE_KINDS.includes(event.kind)) continue;
+    if (deletedIds.has(event.id)) continue;
+    if (tagValue(event, "h") !== channelId) continue;
+    byId.set(event.id, event);
+  }
+
+  const contentOf = (event: RelayEvent) =>
+    (latestEdit.get(event.id)?.content ?? event.content).trim();
+
+  const repliesByRoot = new Map<string, RelayEvent[]>();
+  for (const event of byId.values()) {
+    const root = threadRootOf(event);
+    if (!root) continue;
+    if (tagValue(event, "buzz:copy-of")) continue;
+    if (!contentOf(event)) continue;
+    const list = repliesByRoot.get(root) ?? [];
+    list.push(event);
+    repliesByRoot.set(root, list);
+  }
+
+  const summaries: ThreadSummary[] = [];
+  for (const [rootId, replies] of repliesByRoot.entries()) {
+    replies.sort((a, b) => b.created_at - a.created_at || b.id.localeCompare(a.id));
+    const latest = replies[0];
+    if (!latest) continue;
+    const rootEvent = byId.get(rootId);
+    const rootContent = rootEvent ? contentOf(rootEvent) : "";
+    const rootAuthor = rootEvent
+      ? resolveAuthorName(session, rootEvent.pubkey).name
+      : "Thread";
+    const latestAuthor = resolveAuthorName(session, latest.pubkey).name;
+    const latestContent = contentOf(latest);
+
+    summaries.push({
+      channelId,
+      threadId: rootId,
+      rootAuthorName: rootAuthor,
+      rootPreview: rootContent
+        ? summarizeMessage(rootContent, 88)
+        : summarizeMessage(latestContent, 88),
+      latestAuthorName: latestAuthor,
+      latestPreview: summarizeMessage(latestContent, 88),
+      replyCount: replies.length,
+      lastActivityAt: latest.created_at,
+    });
+  }
+
+  summaries.sort(
+    (a, b) => b.lastActivityAt - a.lastActivityAt || b.threadId.localeCompare(a.threadId),
+  );
+  return summaries;
+}
+
+export async function loadChannelThreads(
+  session: RelaySession,
+  channelId: string,
+  options?: Readonly<{ signal?: AbortSignal }>,
+): Promise<readonly SwitchableTarget[]> {
+  const signal = options?.signal;
+  const events = await session.read(
+    [
+      { kinds: MESSAGE_KINDS, "#h": [channelId], limit: 200 },
+      { kinds: [EDIT_KIND, DELETE_KIND], "#h": [channelId], limit: 150 },
+    ],
+    signal ? { signal } : undefined,
+  );
+
+  const rawMessages = events.filter((e) => MESSAGE_KINDS.includes(e.kind));
+  const edits = events.filter((e) => e.kind === EDIT_KIND);
+  const deletes = events.filter((e) => e.kind === DELETE_KIND);
+
+  // Fetch any thread root messages that fell outside the 200-event window so titles are accurate.
+  const presentIds = new Set(rawMessages.map((e) => e.id));
+  const missingRootIds = [
+    ...new Set(
+      rawMessages
+        .map((e) => threadRootOf(e))
+        .filter((id): id is string => Boolean(id && !presentIds.has(id))),
+    ),
+  ].slice(0, 30);
+
+  let allMessages = rawMessages;
+  if (missingRootIds.length > 0) {
+    try {
+      const roots = await session.read(
+        [{ ids: missingRootIds, kinds: MESSAGE_KINDS, "#h": [channelId], limit: missingRootIds.length }],
+        signal ? { signal } : undefined,
+      );
+      allMessages = [...rawMessages, ...roots.filter((e) => MESSAGE_KINDS.includes(e.kind))];
+    } catch {
+      // Best-effort root lookup; fallback still shows latest reply preview.
+    }
+  }
+
+  const threads = materializeChannelThreads(allMessages, edits, deletes, session, channelId);
+  const channelList = session.channels?.list?.()?.channels ?? [];
+  const currentChannel = channelList.find((c) => c.id === channelId);
+  const currentLabel = channelDisplayName(currentChannel, channelId);
+
+  const items: SwitchableTarget[] = [
+    {
+      kind: "channel-timeline",
+      channelId,
+      label: `${currentLabel} (main timeline)`,
+      detail: "Top-level messages in this conversation",
+      ...(currentChannel?.lastMessageAt ? { lastActivityAt: currentChannel.lastMessageAt } : {}),
+    },
+    ...threads.map(
+      (thread): SwitchableTarget => ({
+        kind: "thread",
+        channelId,
+        threadId: thread.threadId,
+        label: thread.rootPreview,
+        detail: `${thread.latestAuthorName}: ${thread.latestPreview}`,
+        replyCount: thread.replyCount,
+        lastActivityAt: thread.lastActivityAt,
+      }),
+    ),
+  ];
+
+  // Also offer other recent channels / Solo chats in the community.
+  const otherChannels = channelList
+    .filter((c) => c.id !== channelId && !c.archived && !c.system)
+    .sort((a, b) => (b.lastMessageAt ?? 0) - (a.lastMessageAt ?? 0))
+    .slice(0, 25);
+
+  for (const ch of otherChannels) {
+    items.push({
+      kind: "other-channel",
+      channelId: ch.id,
+      label: channelDisplayName(ch, ch.id),
+      detail: ch.solo ? "Solo chat" : ch.kind === "dm" ? "Direct message" : "Channel",
+      ...(ch.lastMessageAt ? { lastActivityAt: ch.lastMessageAt } : {}),
+    });
+  }
+
+  return items;
+}
+
+function channelDisplayName(
+  channel: RelayChannelSummary | undefined,
+  fallbackId: string,
+): string {
+  const name = channel?.name?.trim();
+  if (name) return channel?.solo || channel?.kind === "dm" ? name : `#${name}`;
+  return `#${fallbackId.slice(0, 12)}`;
 }
 
 /** Computes mention pubkeys when sending directly so agents in the conversation get woken. */

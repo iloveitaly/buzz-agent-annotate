@@ -56,10 +56,19 @@ describe("built plugin.js contract", () => {
         allowInEditable: true,
       }),
     );
+    expect(registerShortcut).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: "annotate-pick-thread",
+        allowInEditable: true,
+      }),
+    );
 
-    // Triggering the shortcut opens the registered QuickView.
-    const shortcut = registerShortcut.mock.calls[0]?.[0] as { run: () => void };
-    shortcut.run();
+    // Triggering either shortcut opens the registered QuickView.
+    const latestShortcut = registerShortcut.mock.calls[0]?.[0] as { run: () => void };
+    latestShortcut.run();
+    const pickThreadShortcut = registerShortcut.mock.calls[1]?.[0] as { run: () => void };
+    pickThreadShortcut.run();
+    expect(openQuickView).toHaveBeenCalledTimes(2);
     expect(openQuickView).toHaveBeenCalledWith("annotate-message");
   });
 });

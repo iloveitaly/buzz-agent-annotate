@@ -393,6 +393,37 @@ export const ANNOTATE_STYLES = `
   font-size: var(--type-size-14, 14px);
 }
 
+.ba-picker-detail {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: var(--type-size-12, 12px);
+  color: var(--text-subtle, #777);
+  margin-top: 2px;
+}
+
+.ba-filter-bar {
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border-subtle, rgba(128, 128, 128, 0.2));
+  flex-shrink: 0;
+}
+
+.ba-filter-input {
+  width: 100%;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border-prominent, rgba(128, 128, 128, 0.35));
+  background: var(--surface-panel, transparent);
+  color: var(--text-standard, inherit);
+  font-family: inherit;
+  font-size: var(--type-size-14, 14px);
+  outline: none;
+}
+
+.ba-filter-input:focus {
+  border-color: var(--affordance-accent, #3b82f6);
+}
+
 .ba-preview-pre {
   margin: 0;
   padding: 14px 16px;

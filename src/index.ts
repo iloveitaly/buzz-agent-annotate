@@ -78,12 +78,13 @@ export function apply(ctx: BuzzContext): void {
     },
   });
 
-  const openAnnotator = (request?: OpenRequest) => {
+  const openAnnotator = (request?: Partial<OpenRequest>) => {
     if (typeof ctx.pages.openQuickView !== "function") return;
     const resolvedTarget = request?.target ?? bridge.resolveActiveTarget(ctx);
     pendingRequest = resolvedTarget
       ? {
           target: resolvedTarget,
+          ...(request?.initialMode ? { initialMode: request.initialMode } : {}),
           ...(request?.preferredMessageId
             ? { preferredMessageId: request.preferredMessageId }
             : {}),
@@ -108,15 +109,31 @@ export function apply(ctx: BuzzContext): void {
     });
   }
 
-  // Register global keyboard shortcut (works inside composers, channels, Solo chats, and threads).
-  // Users can rebind this in Settings -> Shortcuts -> Annotate latest message.
+  // On macOS, Control+R is completely unbound in Buzz (Reload Buzz is Cmd+R).
+  // Elsewhere Control is Mod (Ctrl+R reloads Buzz), so fall back to Ctrl+Shift+D / Ctrl+Shift+T.
+  const isApple = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "");
+
+  // Register global keyboard shortcuts (rebindable anytime in Settings -> Shortcuts).
   ctx.shortcuts.register({
     id: "annotate-latest",
     title: "Annotate latest message",
-    binding: { key: "d", mod: true, shift: true },
+    binding: isApple
+      ? { key: "r", ctrl: true }
+      : { key: "d", mod: true, shift: true },
     order: 60,
     allowInEditable: true,
     run: () => openAnnotator(),
+  });
+
+  ctx.shortcuts.register({
+    id: "annotate-pick-thread",
+    title: "Annotate another thread",
+    binding: isApple
+      ? { key: "r", ctrl: true, shift: true }
+      : { key: "d", mod: true, shift: true, alt: true },
+    order: 61,
+    allowInEditable: true,
+    run: () => openAnnotator({ initialMode: "threads" }),
   });
 
   // Also add "Annotate message" to every message's ⋯ menu (works in channels, Solo chats, and threads).

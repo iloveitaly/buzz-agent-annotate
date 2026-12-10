@@ -30,6 +30,16 @@ export type RelayProfile = Readonly<{
   isAgent?: boolean;
 }>;
 
+export type RelayChannelSummary = Readonly<{
+  id: string;
+  name?: string;
+  kind?: string;
+  solo?: boolean;
+  archived?: boolean;
+  system?: boolean;
+  lastMessageAt?: number;
+}>;
+
 export type RelaySession = Readonly<{
   viewer?: string;
   read(
@@ -38,6 +48,12 @@ export type RelaySession = Readonly<{
   ): Promise<readonly RelayEvent[]>;
   profiles?: Readonly<{
     snapshot(): ReadonlyMap<string, RelayProfile>;
+  }>;
+  channels?: Readonly<{
+    list(): Readonly<{
+      status?: string;
+      channels: readonly RelayChannelSummary[];
+    }>;
   }>;
   messages: Readonly<{
     send(

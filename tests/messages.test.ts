@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { RelayEvent, RelaySession } from "../src/buzz-types";
 import {
+  materializeChannelThreads,
   materializeMessages,
   resolveReplyMentions,
   sendConsolidatedReply,
@@ -138,6 +139,18 @@ describe("materializeMessages", () => {
     });
 
     expect(list.map((m) => m.id)).toEqual([ROOT]);
+  });
+
+  it("groups channel threads sorted by most recent reply activity", () => {
+    const session = makeSession();
+    const threads = materializeChannelThreads(events, edits, deletes, session, "chan-1");
+
+    expect(threads.map((t) => t.threadId)).toEqual([OTHER_THREAD_ROOT, ROOT]);
+    expect(threads[0]?.replyCount).toBe(1);
+    expect(threads[0]?.latestPreview).toBe("Belongs to a different thread");
+    expect(threads[1]?.replyCount).toBe(2);
+    expect(threads[1]?.rootPreview).toBe("Audit my Alexa account");
+    expect(threads[1]?.latestPreview).toBe("Latest reply in thread");
   });
 });
 

@@ -3,6 +3,8 @@ import type { BuzzContext, QuickViewProps } from "./buzz-types";
 import type { ComposerBridge, ConversationTarget } from "./composer-bridge";
 import { writeClipboard } from "./composer-bridge";
 import {
+  type SwitchableTarget,
+  loadChannelThreads,
   loadConversationMessages,
   resolveReplyMentions,
   sendConsolidatedReply,
@@ -28,13 +30,15 @@ import {
 
 export type OpenRequest = Readonly<{
   target: ConversationTarget;
+  /** Initial view mode; "threads" opens directly into the thread/conversation picker. */
+  initialMode?: "annotate" | "threads";
   /** When opened from a specific message's menu, jump straight to that message. */
   preferredMessageId?: string;
   /** Optional fallback message if the relay read lags or omits it. */
   fallbackMessage?: AnnotatableMessage;
 }>;
 
-type ViewMode = "annotate" | "picker" | "preview";
+type ViewMode = "annotate" | "picker" | "threads" | "preview";
 
 type InlineEditorState =
   | Readonly<{
@@ -59,6 +63,20 @@ function relativeTime(unixSeconds: number): string {
   return `${Math.floor(diff / 86400)}d ago`;
 }
 
+function targetKey(target: ConversationTarget | undefined): string {
+  if (!target) return "";
+  return `${target.channelId}::${target.threadId ?? ""}`;
+}
+
+function sameTarget(
+  a: ConversationTarget | undefined,
+  b: SwitchableTarget,
+): boolean {
+  if (!a || a.channelId !== b.channelId) return false;
+  if (b.kind === "thread") return a.threadId === b.threadId;
+  return !a.threadId;
+}
+
 export function createAnnotateQuickView(
   ctx: BuzzContext,
   bridge: ComposerBridge,
@@ -70,21 +88,33 @@ export function createAnnotateQuickView(
   return function AnnotateQuickView({ close }: QuickViewProps) {
     const initialRequest = React.useMemo(() => consumeRequest(), []);
     const [target, setTarget] = React.useState<ConversationTarget | undefined>(
-      initialRequest?.target,
+      () => initialRequest?.target ?? bridge.resolveActiveTarget(ctx),
     );
     const [loading, setLoading] = React.useState(true);
     const [loadError, setLoadError] = React.useState<string | null>(null);
     const [messages, setMessages] = React.useState<readonly AnnotatableMessage[]>([]);
     const [messageIndex, setMessageIndex] = React.useState(0);
-    const [mode, setMode] = React.useState<ViewMode>("annotate");
+    const [mode, setMode] = React.useState<ViewMode>(
+      initialRequest?.initialMode ?? "annotate",
+    );
     const [pickerIndex, setPickerIndex] = React.useState(0);
+
+    // Thread / conversation switcher state
+    const [threadsLoading, setThreadsLoading] = React.useState(false);
+    const [threadsError, setThreadsError] = React.useState<string | null>(null);
+    const [threadChoices, setThreadChoices] = React.useState<readonly SwitchableTarget[]>([]);
+    const [threadIndex, setThreadIndex] = React.useState(0);
+    const [threadFilter, setThreadFilter] = React.useState("");
+    const [filteringThreads, setFilteringThreads] = React.useState(false);
 
     const [cursorLine, setCursorLine] = React.useState(0);
     const [visualAnchor, setVisualAnchor] = React.useState<number | null>(null);
     const [annotationsByMessage, setAnnotationsByMessage] = React.useState<
       Readonly<Record<string, readonly LineAnnotation[]>>
     >({});
-    const [generalComment, setGeneralComment] = React.useState("");
+    const [generalByTarget, setGeneralByTarget] = React.useState<
+      Readonly<Record<string, string>>
+    >({});
 
     const [editor, setEditor] = React.useState<InlineEditorState | null>(null);
     const [editorText, setEditorText] = React.useState("");
@@ -94,9 +124,13 @@ export function createAnnotateQuickView(
 
     const rootRef = React.useRef<HTMLDivElement | null>(null);
     const textareaRef = React.useRef<HTMLTextAreaElement | null>(null);
+    const filterInputRef = React.useRef<HTMLInputElement | null>(null);
     const lineRefs = React.useRef<Record<number, HTMLDivElement | null>>({});
     const pendingChordRef = React.useRef<{ key: string; at: number } | null>(null);
+    const initialLoadRef = React.useRef(true);
 
+    const activeKey = targetKey(target);
+    const generalComment = generalByTarget[activeKey] ?? "";
     const currentMessage = messages[messageIndex];
     const parsedLines = React.useMemo(
       () => parseMessageLines(currentMessage?.content ?? ""),
@@ -105,21 +139,45 @@ export function createAnnotateQuickView(
     const currentAnnotations = currentMessage
       ? (annotationsByMessage[currentMessage.id] ?? [])
       : [];
-    const totalNotes = countAllAnnotations(annotationsByMessage, generalComment);
+
+    // Notes scoped to the active thread/channel for payload & count; totalNotes counts everything unsaved.
+    const activeTargetNotes = React.useMemo(() => {
+      let count = generalComment.trim() ? 1 : 0;
+      for (const msg of messages) {
+        count += (annotationsByMessage[msg.id] ?? []).length;
+      }
+      return count;
+    }, [messages, annotationsByMessage, generalComment]);
+
+    const totalUnsavedNotes = React.useMemo(() => {
+      const anyGeneral = Object.values(generalByTarget).some((v) => v.trim().length > 0);
+      return countAllAnnotations(annotationsByMessage, anyGeneral ? "x" : "");
+    }, [annotationsByMessage, generalByTarget]);
+
     const payload = React.useMemo(
       () => formatDraftPayload(messages, annotationsByMessage, generalComment),
       [messages, annotationsByMessage, generalComment],
     );
 
-    // Load messages for the target channel or thread on mount.
+    const filteredThreadChoices = React.useMemo(() => {
+      const q = threadFilter.trim().toLowerCase();
+      if (!q) return threadChoices;
+      return threadChoices.filter(
+        (item) =>
+          item.label.toLowerCase().includes(q) || item.detail.toLowerCase().includes(q),
+      );
+    }, [threadChoices, threadFilter]);
+
+    // Load messages whenever the active target changes.
     React.useEffect(() => {
-      const resolvedTarget = initialRequest?.target ?? bridge.resolveActiveTarget(ctx);
-      if (!resolvedTarget) {
+      const isInitial = initialLoadRef.current;
+      initialLoadRef.current = false;
+
+      if (!target) {
         setLoading(false);
         setLoadError("Open a channel, Solo chat, DM, or thread first.");
         return;
       }
-      setTarget(resolvedTarget);
 
       const connection = ctx.relay.snapshot();
       if (connection.status !== "ready" || !connection.session) {
@@ -128,15 +186,16 @@ export function createAnnotateQuickView(
         return;
       }
 
+      setLoading(true);
+      setLoadError(null);
       const abort = new AbortController();
       void (async () => {
         try {
-          let loaded = await loadConversationMessages(
-            connection.session!,
-            resolvedTarget,
-            { signal: abort.signal },
-          );
+          let loaded = await loadConversationMessages(connection.session!, target, {
+            signal: abort.signal,
+          });
           if (
+            isInitial &&
             initialRequest?.fallbackMessage &&
             !loaded.some((m) => m.id === initialRequest.fallbackMessage!.id)
           ) {
@@ -146,19 +205,20 @@ export function createAnnotateQuickView(
           setMessages(loaded);
           if (!loaded.length) {
             setLoadError(
-              resolvedTarget.threadId
+              target.threadId
                 ? "No messages found in this thread."
                 : "No messages found in this conversation.",
             );
           } else {
-            const preferredIdx = initialRequest?.preferredMessageId
-              ? loaded.findIndex((m) => m.id === initialRequest.preferredMessageId)
-              : -1;
+            const preferredIdx =
+              isInitial && initialRequest?.preferredMessageId
+                ? loaded.findIndex((m) => m.id === initialRequest.preferredMessageId)
+                : -1;
             const startIdx = preferredIdx >= 0 ? preferredIdx : 0;
             setMessageIndex(startIdx);
             setPickerIndex(startIdx);
-            const firstLines = parseMessageLines(loaded[startIdx]!.content);
-            setCursorLine(firstContentLine(firstLines));
+            setVisualAnchor(null);
+            setCursorLine(firstContentLine(parseMessageLines(loaded[startIdx]!.content)));
           }
         } catch (err) {
           if (abort.signal.aborted) return;
@@ -171,7 +231,49 @@ export function createAnnotateQuickView(
       })();
 
       return () => abort.abort();
-    }, []);
+    }, [activeKey]);
+
+    // Load threads in the active channel whenever entering "threads" mode.
+    React.useEffect(() => {
+      if (mode !== "threads" || !target?.channelId) return;
+      const connection = ctx.relay.snapshot();
+      if (connection.status !== "ready" || !connection.session) {
+        setThreadsError("Buzz is not connected to a community relay yet.");
+        return;
+      }
+      setThreadsLoading(true);
+      setThreadsError(null);
+      const abort = new AbortController();
+      void (async () => {
+        try {
+          const items = await loadChannelThreads(
+            connection.session!,
+            target.channelId,
+            { signal: abort.signal },
+          );
+          if (abort.signal.aborted) return;
+          setThreadChoices(items);
+          const currentIdx = items.findIndex((item) => sameTarget(target, item));
+          // Default highlight to another thread when already on the latest thread, or current if none.
+          setThreadIndex(currentIdx >= 0 ? currentIdx : 0);
+        } catch (err) {
+          if (abort.signal.aborted) return;
+          setThreadsError(
+            err instanceof Error ? err.message : "Could not load threads.",
+          );
+        } finally {
+          if (!abort.signal.aborted) setThreadsLoading(false);
+        }
+      })();
+      return () => abort.abort();
+    }, [mode, target?.channelId]);
+
+    // Keep threadIndex in bounds when filtering.
+    React.useEffect(() => {
+      if (threadIndex >= filteredThreadChoices.length) {
+        setThreadIndex(Math.max(0, filteredThreadChoices.length - 1));
+      }
+    }, [filteredThreadChoices.length, threadIndex]);
 
     // Keep the active line visible while navigating with keyboard.
     React.useEffect(() => {
@@ -182,7 +284,7 @@ export function createAnnotateQuickView(
       }
     }, [cursorLine, mode, messageIndex]);
 
-    // Auto-focus root on mount and whenever editor closes; focus textarea when editor opens.
+    // Manage keyboard focus cleanly across editor, filter input, and root.
     React.useEffect(() => {
       if (editor) {
         const area = textareaRef.current;
@@ -190,10 +292,12 @@ export function createAnnotateQuickView(
           area.focus();
           area.setSelectionRange(area.value.length, area.value.length);
         }
+      } else if (mode === "threads" && filteringThreads) {
+        filterInputRef.current?.focus();
       } else {
         rootRef.current?.focus();
       }
-    }, [editor, loading]);
+    }, [editor, loading, mode, filteringThreads]);
 
     const activeRange = (): readonly [number, number] =>
       visualAnchor !== null
@@ -211,6 +315,32 @@ export function createAnnotateQuickView(
       setConfirmDiscard(false);
       setCursorLine(firstContentLine(parseMessageLines(msg.content)));
       setMode("annotate");
+    };
+
+    const switchToTarget = (choice: SwitchableTarget) => {
+      const nextTarget: ConversationTarget = {
+        ...(target?.scope ? { scope: target.scope } : {}),
+        channelId: choice.channelId,
+        ...(choice.kind === "thread" ? { threadId: choice.threadId } : {}),
+      };
+      setFilteringThreads(false);
+      setThreadFilter("");
+      setEditor(null);
+      setVisualAnchor(null);
+      setConfirmDiscard(false);
+      setStatus(null);
+      setTarget(nextTarget);
+      setMode("annotate");
+    };
+
+    const openThreadPicker = () => {
+      setEditor(null);
+      setVisualAnchor(null);
+      setThreadFilter("");
+      setFilteringThreads(false);
+      setConfirmDiscard(false);
+      setStatus(null);
+      setMode("threads");
     };
 
     const applyVerdict = (verdict: Verdict, rangeOverride?: readonly [number, number]) => {
@@ -272,7 +402,8 @@ export function createAnnotateQuickView(
     const saveEditor = (overrideVerdict?: Verdict) => {
       if (!editor) return;
       if (editor.kind === "general") {
-        setGeneralComment(editorText.trim());
+        const nextText = editorText.trim();
+        setGeneralByTarget((prev) => ({ ...prev, [activeKey]: nextText }));
         setEditor(null);
         setStatus(null);
         return;
@@ -284,7 +415,6 @@ export function createAnnotateQuickView(
           : "No"
         : editorText.trim();
       if (!nextComment) {
-        // Clearing an existing comment removes it; empty new comment just cancels.
         if (editor.existingId) {
           setAnnotationsByMessage((prev) => ({
             ...prev,
@@ -361,7 +491,7 @@ export function createAnnotateQuickView(
         if (result.ok && result.mode === "clipboard") {
           setStatus({
             tone: "info",
-            text: "Composer unavailable — copied annotations to clipboard instead.",
+            text: "That thread's composer isn't open — copied annotations to clipboard (or press ⌘↵ to send directly to it).",
           });
           return;
         }
@@ -404,11 +534,11 @@ export function createAnnotateQuickView(
     };
 
     const requestClose = () => {
-      if (totalNotes > 0 && !confirmDiscard) {
+      if (totalUnsavedNotes > 0 && !confirmDiscard) {
         setConfirmDiscard(true);
         setStatus({
           tone: "warn",
-          text: `Discard ${totalNotes} unsaved ${totalNotes === 1 ? "note" : "notes"}? Press Esc/q again to discard, ⇧↵ to insert, or ⌘↵ to send.`,
+          text: `Discard ${totalUnsavedNotes} unsaved ${totalUnsavedNotes === 1 ? "note" : "notes"}? Press Esc/q again to discard, ⇧↵ to insert, or ⌘↵ to send.`,
         });
         return;
       }
@@ -453,21 +583,94 @@ export function createAnnotateQuickView(
         return;
       }
 
-      // 2. Global delivery chords (work in annotate, preview, and picker modes).
-      if (key === "Enter" && mod && !event.shiftKey) {
+      // 2. Inside thread filter input.
+      if (mode === "threads" && filteringThreads) {
+        if (key === "Escape") {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          setFilteringThreads(false);
+          return;
+        }
+        if (key === "ArrowDown") {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          setThreadIndex((i) =>
+            Math.min(Math.max(0, filteredThreadChoices.length - 1), i + 1),
+          );
+          return;
+        }
+        if (key === "ArrowUp") {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          setThreadIndex((i) => Math.max(0, i - 1));
+          return;
+        }
+        if (key === "Enter") {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          const picked = filteredThreadChoices[threadIndex];
+          if (picked) switchToTarget(picked);
+          return;
+        }
+        return;
+      }
+
+      // 3. Global delivery chords (work in annotate, preview, and picker modes).
+      if (key === "Enter" && mod && !event.shiftKey && mode !== "threads") {
         event.preventDefault();
         event.stopImmediatePropagation();
         void handleSend();
         return;
       }
-      if (key === "Enter" && event.shiftKey && !mod) {
+      if (key === "Enter" && event.shiftKey && !mod && mode !== "threads") {
         event.preventDefault();
         event.stopImmediatePropagation();
         void handleInsert();
         return;
       }
 
-      // 3. Preview mode keys.
+      // 4. Thread / conversation picker mode keys.
+      if (mode === "threads") {
+        if (key === "Escape" || key === "q" || key === "t") {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          if (messages.length > 0) {
+            setMode("annotate");
+          } else {
+            requestClose();
+          }
+          return;
+        }
+        if (key === "/") {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          setFilteringThreads(true);
+          return;
+        }
+        if (key === "j" || key === "ArrowDown") {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          setThreadIndex((i) =>
+            Math.min(Math.max(0, filteredThreadChoices.length - 1), i + 1),
+          );
+          return;
+        }
+        if (key === "k" || key === "ArrowUp") {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          setThreadIndex((i) => Math.max(0, i - 1));
+          return;
+        }
+        if (key === "Enter") {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          const picked = filteredThreadChoices[threadIndex];
+          if (picked) switchToTarget(picked);
+        }
+        return;
+      }
+
+      // 5. Preview mode keys.
       if (mode === "preview") {
         if (key === "Escape" || key === "p" || key === "q") {
           event.preventDefault();
@@ -483,12 +686,18 @@ export function createAnnotateQuickView(
         return;
       }
 
-      // 4. Reply picker mode keys.
+      // 6. Reply picker mode keys.
       if (mode === "picker") {
         if (key === "Escape" || key === "q" || key === "r") {
           event.preventDefault();
           event.stopImmediatePropagation();
           setMode("annotate");
+          return;
+        }
+        if (key === "t") {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          openThreadPicker();
           return;
         }
         if (key === "j" || key === "ArrowDown") {
@@ -511,7 +720,7 @@ export function createAnnotateQuickView(
         return;
       }
 
-      // 5. Annotate mode keys.
+      // 7. Annotate mode keys.
       if (key === "Escape") {
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -530,13 +739,11 @@ export function createAnnotateQuickView(
         return;
       }
 
-      // Reset discard confirmation on any productive key.
       if (confirmDiscard) {
         setConfirmDiscard(false);
         setStatus(null);
       }
 
-      // Ctrl+Y / Ctrl+N quick verdicts (Rex Annotation muscle memory).
       if (event.ctrlKey && !event.metaKey && !event.altKey) {
         if (key.toLowerCase() === "y") {
           event.preventDefault();
@@ -600,7 +807,6 @@ export function createAnnotateQuickView(
       }
       pendingChordRef.current = null;
 
-      // Single-key navigation & actions.
       if (key === "j" || key === "ArrowDown") {
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -681,6 +887,12 @@ export function createAnnotateQuickView(
         setMode("picker");
         return;
       }
+      if (key === "t") {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        openThreadPicker();
+        return;
+      }
       if (key === "C" && event.shiftKey) {
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -697,7 +909,6 @@ export function createAnnotateQuickView(
     const [selFrom, selTo] =
       visualAnchor !== null ? normalizeRange(visualAnchor, cursorLine) : [-1, -1];
 
-    // Map each annotation to its endLine so the badge renders directly underneath the annotated range.
     const notesEndingAt = React.useMemo(() => {
       const map = new Map<number, LineAnnotation[]>();
       for (const note of currentAnnotations) {
@@ -727,22 +938,24 @@ export function createAnnotateQuickView(
           h(
             "span",
             { className: "ba-title" },
-            currentMessage
-              ? `${currentMessage.authorName} · ${relativeTime(currentMessage.createdAt)}`
-              : "Annotate message",
+            mode === "threads"
+              ? "Switch thread or conversation"
+              : currentMessage
+                ? `${currentMessage.authorName} · ${relativeTime(currentMessage.createdAt)}`
+                : "Annotate message",
           ),
-          h("span", { className: "ba-pill" }, scopeLabel),
-          messages.length > 1
+          mode !== "threads" ? h("span", { className: "ba-pill" }, scopeLabel) : null,
+          mode !== "threads" && messages.length > 1
             ? h("span", { className: "ba-pill" }, `${messageIndex + 1} / ${messages.length}`)
             : null,
-          totalNotes > 0
+          activeTargetNotes > 0
             ? h(
                 "span",
                 { className: "ba-pill ba-pill-accent" },
-                `${totalNotes} ${totalNotes === 1 ? "note" : "notes"}`,
+                `${activeTargetNotes} ${activeTargetNotes === 1 ? "note" : "notes"}`,
               )
             : null,
-          visualAnchor !== null
+          visualAnchor !== null && mode === "annotate"
             ? h(
                 "span",
                 { className: "ba-pill ba-pill-visual" },
@@ -753,7 +966,18 @@ export function createAnnotateQuickView(
         h(
           "div",
           { className: "ba-header-actions" },
-          messages.length > 1
+          h(
+            "button",
+            {
+              type: "button",
+              className: "ba-btn",
+              onClick: () =>
+                mode === "threads" ? setMode("annotate") : openThreadPicker(),
+            },
+            mode === "threads" ? "Back " : "Threads ",
+            h("span", { className: "ba-kbd" }, "t"),
+          ),
+          mode !== "threads" && messages.length > 1
             ? h(
                 "button",
                 {
@@ -766,77 +990,106 @@ export function createAnnotateQuickView(
                 h("span", { className: "ba-kbd" }, "r"),
               )
             : null,
-          h(
-            "button",
-            {
-              type: "button",
-              className: "ba-btn",
-              onClick: () => openGeneralEditor(),
-            },
-            generalComment ? "Edit general " : "General ",
-            h("span", { className: "ba-kbd" }, "c"),
-          ),
-          h(
-            "button",
-            {
-              type: "button",
-              className: "ba-btn",
-              disabled: !payload,
-              onClick: () =>
-                setMode((m) => (m === "preview" ? "annotate" : "preview")),
-            },
-            mode === "preview" ? "Back " : "Preview ",
-            h("span", { className: "ba-kbd" }, "p"),
-          ),
-          h(
-            "button",
-            {
-              type: "button",
-              className: "ba-btn",
-              disabled: !payload || busy,
-              onClick: () => void handleInsert(),
-            },
-            "Insert ",
-            h("span", { className: "ba-kbd" }, "⇧↵"),
-          ),
-          h(
-            "button",
-            {
-              type: "button",
-              className: "ba-btn ba-btn-primary",
-              disabled: !payload || busy,
-              onClick: () => void handleSend(),
-            },
-            "Send ",
-            h("span", { className: "ba-kbd" }, "⌘↵"),
-          ),
+          mode !== "threads"
+            ? h(
+                "button",
+                {
+                  type: "button",
+                  className: "ba-btn",
+                  onClick: () => openGeneralEditor(),
+                },
+                generalComment ? "Edit general " : "General ",
+                h("span", { className: "ba-kbd" }, "c"),
+              )
+            : null,
+          mode !== "threads"
+            ? h(
+                "button",
+                {
+                  type: "button",
+                  className: "ba-btn",
+                  disabled: !payload,
+                  onClick: () =>
+                    setMode((m) => (m === "preview" ? "annotate" : "preview")),
+                },
+                mode === "preview" ? "Back " : "Preview ",
+                h("span", { className: "ba-kbd" }, "p"),
+              )
+            : null,
+          mode !== "threads"
+            ? h(
+                "button",
+                {
+                  type: "button",
+                  className: "ba-btn",
+                  disabled: !payload || busy,
+                  onClick: () => void handleInsert(),
+                },
+                "Insert ",
+                h("span", { className: "ba-kbd" }, "⇧↵"),
+              )
+            : null,
+          mode !== "threads"
+            ? h(
+                "button",
+                {
+                  type: "button",
+                  className: "ba-btn ba-btn-primary",
+                  disabled: !payload || busy,
+                  onClick: () => void handleSend(),
+                },
+                "Send ",
+                h("span", { className: "ba-kbd" }, "⌘↵"),
+              )
+            : null,
         ),
       ),
+
+      // Filter bar in thread picker mode
+      mode === "threads"
+        ? h(
+            "div",
+            { className: "ba-filter-bar" },
+            h("input", {
+              ref: filterInputRef,
+              type: "text",
+              className: "ba-filter-input",
+              value: threadFilter,
+              placeholder: "Press / to filter threads & conversations… (j/k move, Enter open, Esc back)",
+              onFocus: () => setFilteringThreads(true),
+              onBlur: () => setFilteringThreads(false),
+              onChange: (e: { target: { value: string } }) =>
+                setThreadFilter(e.target.value),
+            }),
+          )
+        : null,
 
       // Main scrollable area
       h(
         "div",
         { className: "ba-body" },
-        loading
-          ? h("div", { className: "ba-empty" }, "Loading latest message…")
-          : loadError
-            ? h("div", { className: "ba-empty" }, loadError)
-            : mode === "preview"
-              ? h(
-                  "pre",
-                  { className: "ba-preview-pre" },
-                  payload || "(No annotations yet — press p or Esc to return.)",
-                )
-              : mode === "picker"
-                ? messages.map((msg, idx) => {
-                    const count = (annotationsByMessage[msg.id] ?? []).length;
+        mode === "threads"
+          ? threadsLoading
+            ? h("div", { className: "ba-empty" }, "Loading threads in this channel…")
+            : threadsError
+              ? h("div", { className: "ba-empty" }, threadsError)
+              : !filteredThreadChoices.length
+                ? h("div", { className: "ba-empty" }, "No matching threads or conversations.")
+                : filteredThreadChoices.map((choice, idx) => {
+                    const isCurrent = sameTarget(target, choice);
+                    const badgeText =
+                      choice.kind === "thread"
+                        ? `Thread · ${choice.replyCount} ${choice.replyCount === 1 ? "reply" : "replies"}`
+                        : choice.kind === "channel-timeline"
+                          ? "Main timeline"
+                          : choice.detail;
                     return h(
                       "div",
                       {
-                        key: msg.id,
+                        key: `${choice.kind}:${choice.channelId}:${choice.kind === "thread" ? choice.threadId : ""}`,
                         className: "ba-picker-row",
-                        "data-active": idx === pickerIndex ? "true" : "false",
-                        onClick: () => selectMessage(idx),
+                        "data-active": idx === threadIndex ? "true" : "false",
+                        onClick: () => switchToTarget(choice),
                       },
                       h(
                         "div",
@@ -844,179 +1097,221 @@ export function createAnnotateQuickView(
                         h(
                           "div",
                           { className: "ba-picker-meta" },
-                          h("strong", null, `#${idx + 1} ${msg.authorName}`),
-                          h("span", null, relativeTime(msg.createdAt)),
-                          msg.isAgent ? h("span", { className: "ba-pill" }, "Agent") : null,
+                          h("span", { className: "ba-pill" }, badgeText),
+                          choice.lastActivityAt
+                            ? h("span", null, relativeTime(choice.lastActivityAt))
+                            : null,
+                          isCurrent
+                            ? h("span", { className: "ba-pill ba-pill-accent" }, "Current")
+                            : null,
                         ),
-                        h("div", { className: "ba-picker-preview" }, summarizeMessage(msg.content)),
-                      ),
-                      count > 0
-                        ? h(
-                            "span",
-                            { className: "ba-pill ba-pill-accent" },
-                            `${count} ${count === 1 ? "note" : "notes"}`,
-                          )
-                        : null,
-                    );
-                  })
-                : parsedLines.map((line) => {
-                    const isActive = line.index === cursorLine;
-                    const isSelected =
-                      visualAnchor !== null &&
-                      line.index >= selFrom &&
-                      line.index <= selTo;
-                    const covering = findAnnotationAtLine(
-                      currentAnnotations,
-                      line.index,
-                    );
-                    const verdictTone = covering
-                      ? (covering.verdict ?? "comment")
-                      : undefined;
-                    const endingNotes = notesEndingAt.get(line.index) ?? [];
-
-                    return h(
-                      "div",
-                      {
-                        key: line.index,
-                        ref: (el: HTMLDivElement | null) => {
-                          lineRefs.current[line.index] = el;
-                        },
-                        className: "ba-line-wrap",
-                        "data-active": isActive ? "true" : "false",
-                        "data-selected": isSelected ? "true" : "false",
-                        ...(verdictTone ? { "data-verdict": verdictTone } : {}),
-                      },
-                      h(
-                        "div",
-                        {
-                          className: "ba-line-row",
-                          onClick: () => {
-                            setCursorLine(line.index);
-                            if (visualAnchor !== null) setVisualAnchor(null);
-                          },
-                          onDoubleClick: () => openLineEditor(line.index),
-                        },
-                        h("span", { className: "ba-line-num" }, String(line.index + 1)),
-                        h(
-                          "span",
-                          {
-                            className: "ba-line-text",
-                            "data-kind": line.kind,
-                          },
-                          line.raw || " ",
-                        ),
-                        isActive && !editor && line.kind !== "blank"
-                          ? h(
-                              "span",
-                              {
-                                style: {
-                                  display: "inline-flex",
-                                  gap: "4px",
-                                  flexShrink: 0,
-                                },
-                              },
-                              h(
-                                "button",
-                                {
-                                  type: "button",
-                                  className: "ba-btn ba-btn-yes",
-                                  title: "Mark Yes (y or Ctrl+Y)",
-                                  onClick: (e: MouseEvent) => {
-                                    e.stopPropagation();
-                                    applyVerdict("yes", [line.index, line.index]);
-                                  },
-                                },
-                                "Yes",
-                              ),
-                              h(
-                                "button",
-                                {
-                                  type: "button",
-                                  className: "ba-btn ba-btn-no",
-                                  title: "Mark No (n or Ctrl+N)",
-                                  onClick: (e: MouseEvent) => {
-                                    e.stopPropagation();
-                                    applyVerdict("no", [line.index, line.index]);
-                                  },
-                                },
-                                "No",
-                              ),
-                              h(
-                                "button",
-                                {
-                                  type: "button",
-                                  className: "ba-btn",
-                                  title: "Add comment (Enter)",
-                                  onClick: (e: MouseEvent) => {
-                                    e.stopPropagation();
-                                    openLineEditor(line.index);
-                                  },
-                                },
-                                "Note",
-                              ),
-                            )
+                        h("div", { className: "ba-picker-preview" }, choice.label),
+                        choice.kind === "thread"
+                          ? h("div", { className: "ba-picker-detail" }, choice.detail)
                           : null,
                       ),
-                      ...endingNotes.map((note) =>
+                    );
+                  })
+          : loading
+            ? h("div", { className: "ba-empty" }, "Loading latest message…")
+            : loadError
+              ? h("div", { className: "ba-empty" }, loadError)
+              : mode === "preview"
+                ? h(
+                    "pre",
+                    { className: "ba-preview-pre" },
+                    payload || "(No annotations yet — press p or Esc to return.)",
+                  )
+                : mode === "picker"
+                  ? messages.map((msg, idx) => {
+                      const count = (annotationsByMessage[msg.id] ?? []).length;
+                      return h(
+                        "div",
+                        {
+                          key: msg.id,
+                          className: "ba-picker-row",
+                          "data-active": idx === pickerIndex ? "true" : "false",
+                          onClick: () => selectMessage(idx),
+                        },
+                        h(
+                          "div",
+                          { className: "ba-picker-main" },
+                          h(
+                            "div",
+                            { className: "ba-picker-meta" },
+                            h("strong", null, `#${idx + 1} ${msg.authorName}`),
+                            h("span", null, relativeTime(msg.createdAt)),
+                            msg.isAgent ? h("span", { className: "ba-pill" }, "Agent") : null,
+                          ),
+                          h("div", { className: "ba-picker-preview" }, summarizeMessage(msg.content)),
+                        ),
+                        count > 0
+                          ? h(
+                              "span",
+                              { className: "ba-pill ba-pill-accent" },
+                              `${count} ${count === 1 ? "note" : "notes"}`,
+                            )
+                          : null,
+                      );
+                    })
+                  : parsedLines.map((line) => {
+                      const isActive = line.index === cursorLine;
+                      const isSelected =
+                        visualAnchor !== null &&
+                        line.index >= selFrom &&
+                        line.index <= selTo;
+                      const covering = findAnnotationAtLine(
+                        currentAnnotations,
+                        line.index,
+                      );
+                      const verdictTone = covering
+                        ? (covering.verdict ?? "comment")
+                        : undefined;
+                      const endingNotes = notesEndingAt.get(line.index) ?? [];
+
+                      return h(
+                        "div",
+                        {
+                          key: line.index,
+                          ref: (el: HTMLDivElement | null) => {
+                            lineRefs.current[line.index] = el;
+                          },
+                          className: "ba-line-wrap",
+                          "data-active": isActive ? "true" : "false",
+                          "data-selected": isSelected ? "true" : "false",
+                          ...(verdictTone ? { "data-verdict": verdictTone } : {}),
+                        },
                         h(
                           "div",
                           {
-                            key: note.id,
-                            className: "ba-line-note",
-                            "data-tone": note.verdict ?? "comment",
+                            className: "ba-line-row",
                             onClick: () => {
-                              setCursorLine(note.startLine);
-                              setEditor({
-                                kind: "line",
-                                startLine: note.startLine,
-                                endLine: note.endLine,
-                                quote: note.quote,
-                                existingId: note.id,
-                              });
-                              setEditorText(note.comment);
+                              setCursorLine(line.index);
+                              if (visualAnchor !== null) setVisualAnchor(null);
                             },
+                            onDoubleClick: () => openLineEditor(line.index),
                           },
+                          h("span", { className: "ba-line-num" }, String(line.index + 1)),
                           h(
                             "span",
-                            null,
-                            h(
-                              "span",
-                              { className: "ba-note-label" },
-                              note.startLine === note.endLine
-                                ? `L${note.startLine + 1}`
-                                : `L${note.startLine + 1}–L${note.endLine + 1}`,
-                            ),
-                            note.comment,
-                          ),
-                          h(
-                            "button",
                             {
-                              type: "button",
-                              className: "ba-note-remove",
-                              ariaLabel: "Remove annotation",
-                              title: "Remove annotation (d)",
-                              onClick: (e: MouseEvent) => {
-                                e.stopPropagation();
-                                if (!currentMessage) return;
-                                setAnnotationsByMessage((prev) => ({
-                                  ...prev,
-                                  [currentMessage.id]: removeAnnotationById(
-                                    prev[currentMessage.id] ?? [],
-                                    note.id,
-                                  ),
-                                }));
+                              className: "ba-line-text",
+                              "data-kind": line.kind,
+                            },
+                            line.raw || " ",
+                          ),
+                          isActive && !editor && line.kind !== "blank"
+                            ? h(
+                                "span",
+                                {
+                                  style: {
+                                    display: "inline-flex",
+                                    gap: "4px",
+                                    flexShrink: 0,
+                                  },
+                                },
+                                h(
+                                  "button",
+                                  {
+                                    type: "button",
+                                    className: "ba-btn ba-btn-yes",
+                                    title: "Mark Yes (y or Ctrl+Y)",
+                                    onClick: (e: MouseEvent) => {
+                                      e.stopPropagation();
+                                      applyVerdict("yes", [line.index, line.index]);
+                                    },
+                                  },
+                                  "Yes",
+                                ),
+                                h(
+                                  "button",
+                                  {
+                                    type: "button",
+                                    className: "ba-btn ba-btn-no",
+                                    title: "Mark No (n or Ctrl+N)",
+                                    onClick: (e: MouseEvent) => {
+                                      e.stopPropagation();
+                                      applyVerdict("no", [line.index, line.index]);
+                                    },
+                                  },
+                                  "No",
+                                ),
+                                h(
+                                  "button",
+                                  {
+                                    type: "button",
+                                    className: "ba-btn",
+                                    title: "Add comment (Enter)",
+                                    onClick: (e: MouseEvent) => {
+                                      e.stopPropagation();
+                                      openLineEditor(line.index);
+                                    },
+                                  },
+                                  "Note",
+                                ),
+                              )
+                            : null,
+                        ),
+                        ...endingNotes.map((note) =>
+                          h(
+                            "div",
+                            {
+                              key: note.id,
+                              className: "ba-line-note",
+                              "data-tone": note.verdict ?? "comment",
+                              onClick: () => {
+                                setCursorLine(note.startLine);
+                                setEditor({
+                                  kind: "line",
+                                  startLine: note.startLine,
+                                  endLine: note.endLine,
+                                  quote: note.quote,
+                                  existingId: note.id,
+                                });
+                                setEditorText(note.comment);
                               },
                             },
-                            "×",
+                            h(
+                              "span",
+                              null,
+                              h(
+                                "span",
+                                { className: "ba-note-label" },
+                                note.startLine === note.endLine
+                                  ? `L${note.startLine + 1}`
+                                  : `L${note.startLine + 1}–L${note.endLine + 1}`,
+                              ),
+                              note.comment,
+                            ),
+                            h(
+                              "button",
+                              {
+                                type: "button",
+                                className: "ba-note-remove",
+                                ariaLabel: "Remove annotation",
+                                title: "Remove annotation (d)",
+                                onClick: (e: MouseEvent) => {
+                                  e.stopPropagation();
+                                  if (!currentMessage) return;
+                                  setAnnotationsByMessage((prev) => ({
+                                    ...prev,
+                                    [currentMessage.id]: removeAnnotationById(
+                                      prev[currentMessage.id] ?? [],
+                                      note.id,
+                                    ),
+                                  }));
+                                },
+                              },
+                              "×",
+                            ),
                           ),
                         ),
-                      ),
-                    );
-                  }),
+                      );
+                    }),
       ),
 
       // General comment summary bar (when set and editor closed)
-      generalComment && !editor
+      mode !== "threads" && generalComment && !editor
         ? h(
             "div",
             {
@@ -1038,7 +1333,7 @@ export function createAnnotateQuickView(
                 ariaLabel: "Clear general comment",
                 onClick: (e: MouseEvent) => {
                   e.stopPropagation();
-                  setGeneralComment("");
+                  setGeneralByTarget((prev) => ({ ...prev, [activeKey]: "" }));
                 },
               },
               "×",
@@ -1140,17 +1435,26 @@ export function createAnnotateQuickView(
       h(
         "footer",
         { className: "ba-footer" },
-        h("span", null, h("span", { className: "ba-kbd" }, "j/k"), " move"),
-        h("span", null, h("span", { className: "ba-kbd" }, "[[/]]"), " items"),
-        h("span", null, h("span", { className: "ba-kbd" }, "v"), " range"),
-        h("span", null, h("span", { className: "ba-kbd" }, "y"), "/", h("span", { className: "ba-kbd" }, "n"), " Yes/No"),
-        h("span", null, h("span", { className: "ba-kbd" }, "↵"), " comment"),
-        h("span", null, h("span", { className: "ba-kbd" }, "c"), " general"),
-        h("span", null, h("span", { className: "ba-kbd" }, "d"), " remove"),
-        h("span", null, h("span", { className: "ba-kbd" }, "Tab"), " next note"),
-        h("span", null, h("span", { className: "ba-kbd" }, "⇧C"), " copy"),
-        h("span", null, h("span", { className: "ba-kbd" }, "⇧↵"), " insert"),
-        h("span", null, h("span", { className: "ba-kbd" }, "⌘↵"), " send"),
+        mode === "threads"
+          ? [
+              h("span", { key: "jk" }, h("span", { className: "ba-kbd" }, "j/k"), " move"),
+              h("span", { key: "filter" }, h("span", { className: "ba-kbd" }, "/"), " filter"),
+              h("span", { key: "open" }, h("span", { className: "ba-kbd" }, "↵"), " open thread"),
+              h("span", { key: "back" }, h("span", { className: "ba-kbd" }, "Esc"), " back"),
+            ]
+          : [
+              h("span", { key: "jk" }, h("span", { className: "ba-kbd" }, "j/k"), " move"),
+              h("span", { key: "sec" }, h("span", { className: "ba-kbd" }, "[[/]]"), " items"),
+              h("span", { key: "v" }, h("span", { className: "ba-kbd" }, "v"), " range"),
+              h("span", { key: "yn" }, h("span", { className: "ba-kbd" }, "y"), "/", h("span", { className: "ba-kbd" }, "n"), " Yes/No"),
+              h("span", { key: "ent" }, h("span", { className: "ba-kbd" }, "↵"), " comment"),
+              h("span", { key: "c" }, h("span", { className: "ba-kbd" }, "c"), " general"),
+              h("span", { key: "d" }, h("span", { className: "ba-kbd" }, "d"), " remove"),
+              h("span", { key: "t" }, h("span", { className: "ba-kbd" }, "t"), " threads"),
+              h("span", { key: "r" }, h("span", { className: "ba-kbd" }, "r"), " replies"),
+              h("span", { key: "ins" }, h("span", { className: "ba-kbd" }, "⇧↵"), " insert"),
+              h("span", { key: "snd" }, h("span", { className: "ba-kbd" }, "⌘↵"), " send"),
+            ],
       ),
     );
   };
