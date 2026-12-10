@@ -1,0 +1,16 @@
+{
+  "id": "com.iloveitaly.annotate",
+  "name": "Annotate",
+  "apiVersion": 1,
+  "minBuzzVersion": "1.0.14",
+  "description": "Keyboard-first line-by-line annotation for Buzz channels, Solo chats, and threads.",
+  "discovery": {
+    "category": "productivity",
+    "tags": [
+      "annotations",
+      "keyboard",
+      "threads",
+      "feedback"
+    ]
+  }
+}
