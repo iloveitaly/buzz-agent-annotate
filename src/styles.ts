@@ -465,4 +465,20 @@ export const ANNOTATE_STYLES = `
   align-items: center;
   flex-shrink: 0;
 }
+
+.ba-chord-pill {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 9999;
+  padding: 6px 10px;
+  border-radius: 8px;
+  font-family: var(--font-system-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12px;
+  background: var(--surface-panel, #1e1e1e);
+  color: var(--text-standard, #f5f5f5);
+  border: 1px solid var(--border-prominent, rgba(128, 128, 128, 0.35));
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.22);
+  pointer-events: none;
+}
 `;

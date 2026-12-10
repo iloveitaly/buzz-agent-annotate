@@ -1,5 +1,6 @@
 // Buzz plugin entry point: keyboard-first line-by-line annotation for channels, Solo chats, and threads.
 import type { BuzzContext, ComposerToolProps } from "./buzz-types";
+import { createChordController } from "./chord";
 import { createComposerBridge } from "./composer-bridge";
 import { ANNOTATE_STYLES } from "./styles";
 import { createAnnotateQuickView, type OpenRequest } from "./ui";
@@ -134,6 +135,45 @@ export function apply(ctx: BuzzContext): void {
     order: 61,
     allowInEditable: true,
     run: () => openAnnotator({ initialMode: "threads" }),
+  });
+
+  // Multi-chord sequence: Ctrl+H -> r (latest message) or Ctrl+H -> t / Shift+R (pick thread).
+  ctx.effect(() => {
+    const win = globalThis.window;
+    const doc = globalThis.document;
+    if (!win || !doc?.body) return;
+
+    let pill: HTMLDivElement | null = null;
+    const updatePill = (armed: boolean) => {
+      if (armed) {
+        if (!pill) {
+          pill = doc.createElement("div");
+          pill.className = "ba-chord-pill";
+          pill.textContent = "^H → r annotate · t threads · Esc cancel";
+          doc.body.append(pill);
+        }
+      } else if (pill) {
+        pill.remove();
+        pill = null;
+      }
+    };
+
+    const controller = createChordController({
+      isSuppressed: () => Boolean(doc.querySelector('[data-iloveitaly-annotate="root"]')),
+      onArmChange: updatePill,
+      onTrigger: (action) =>
+        openAnnotator(action === "threads" ? { initialMode: "threads" } : undefined),
+    });
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      controller.handleKeyDown(event);
+    };
+    win.addEventListener("keydown", onKeyDown, { capture: true });
+    return () => {
+      win.removeEventListener("keydown", onKeyDown, { capture: true });
+      controller.dispose();
+      updatePill(false);
+    };
   });
 
   // Also add "Annotate message" to every message's ⋯ menu (works in channels, Solo chats, and threads).

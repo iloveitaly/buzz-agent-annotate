@@ -1,3 +1,74 @@
+// src/chord.ts
+var MODIFIER_ONLY_KEYS = /* @__PURE__ */ new Set(["Shift", "Control", "Alt", "Meta"]);
+function matchesLetter(event, letter) {
+  return event.key.toLowerCase() === letter || event.code === `Key${letter.toUpperCase()}`;
+}
+function createChordController(options) {
+  const timeoutMs = options.timeoutMs ?? 1e3;
+  let armed = false;
+  let timer;
+  const setArmed = (next) => {
+    if (armed === next) return;
+    armed = next;
+    if (timer !== void 0) {
+      clearTimeout(timer);
+      timer = void 0;
+    }
+    if (next) {
+      timer = setTimeout(() => setArmed(false), timeoutMs);
+    }
+    options.onArmChange?.(next);
+  };
+  const handleKeyDown = (event) => {
+    if (options.isSuppressed?.()) {
+      if (armed) setArmed(false);
+      return false;
+    }
+    if (armed) {
+      if (MODIFIER_ONLY_KEYS.has(event.key)) {
+        return false;
+      }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        setArmed(false);
+        return true;
+      }
+      if (!event.metaKey && !event.altKey) {
+        if (matchesLetter(event, "r") && !event.shiftKey) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          setArmed(false);
+          options.onTrigger("latest");
+          return true;
+        }
+        if (matchesLetter(event, "r") && event.shiftKey || matchesLetter(event, "t")) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          setArmed(false);
+          options.onTrigger("threads");
+          return true;
+        }
+      }
+      setArmed(false);
+      return false;
+    }
+    if (event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && matchesLetter(event, "h")) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      setArmed(true);
+      return true;
+    }
+    return false;
+  };
+  const dispose = () => setArmed(false);
+  return {
+    handleKeyDown,
+    isArmed: () => armed,
+    dispose
+  };
+}
+
 // src/composer-bridge.ts
 var keyFor = (scope, channelId, threadRootId) => `${scope}::${channelId}::${threadRootId ?? ""}`;
 function isVisible(element) {
@@ -638,6 +709,22 @@ var ANNOTATE_STYLES = `
   gap: 6px 12px;
   align-items: center;
   flex-shrink: 0;
+}
+
+.ba-chord-pill {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 9999;
+  padding: 6px 10px;
+  border-radius: 8px;
+  font-family: var(--font-system-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12px;
+  background: var(--surface-panel, #1e1e1e);
+  color: var(--text-standard, #f5f5f5);
+  border: 1px solid var(--border-prominent, rgba(128, 128, 128, 0.35));
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.22);
+  pointer-events: none;
 }
 `;
 
@@ -1550,13 +1637,13 @@ function createAnnotateQuickView(ctx, bridge, consumeRequest) {
           return;
         }
         if (event.ctrlKey && !event.metaKey && !event.altKey) {
-          if (key.toLowerCase() === "y" && editor.kind === "line") {
+          if ((key.toLowerCase() === "y" || event.code === "KeyY") && editor.kind === "line") {
             event.preventDefault();
             event.stopImmediatePropagation();
             saveEditor("yes");
             return;
           }
-          if (key.toLowerCase() === "n" && editor.kind === "line") {
+          if ((key.toLowerCase() === "n" || event.code === "KeyN") && editor.kind === "line") {
             event.preventDefault();
             event.stopImmediatePropagation();
             saveEditor("no");
@@ -1659,7 +1746,7 @@ function createAnnotateQuickView(ctx, bridge, consumeRequest) {
           setMode("annotate");
           return;
         }
-        if (key === "C" && event.shiftKey && !mod) {
+        if (key === "y" && !mod && !event.shiftKey || key === "C" && event.shiftKey && !mod) {
           event.preventDefault();
           event.stopImmediatePropagation();
           void handleCopy();
@@ -1719,25 +1806,25 @@ function createAnnotateQuickView(ctx, bridge, consumeRequest) {
         setStatus(null);
       }
       if (event.ctrlKey && !event.metaKey && !event.altKey) {
-        if (key.toLowerCase() === "y") {
+        if (key.toLowerCase() === "y" || event.code === "KeyY") {
           event.preventDefault();
           event.stopImmediatePropagation();
           applyVerdict("yes");
           return;
         }
-        if (key.toLowerCase() === "n") {
+        if (key.toLowerCase() === "n" || event.code === "KeyN") {
           event.preventDefault();
           event.stopImmediatePropagation();
           applyVerdict("no");
           return;
         }
-        if (key.toLowerCase() === "d") {
+        if (key.toLowerCase() === "d" || event.code === "KeyD") {
           event.preventDefault();
           event.stopImmediatePropagation();
           setCursorLine((i) => Math.min(Math.max(0, parsedLines.length - 1), i + 10));
           return;
         }
-        if (key.toLowerCase() === "u") {
+        if (key.toLowerCase() === "u" || event.code === "KeyU") {
           event.preventDefault();
           event.stopImmediatePropagation();
           setCursorLine((i) => Math.max(0, i - 10));
@@ -1803,16 +1890,21 @@ function createAnnotateQuickView(ctx, bridge, consumeRequest) {
         setVisualAnchor((anchor) => anchor === null ? cursorLine : null);
         return;
       }
-      if (key === "y") {
+      if (key === "y" && !event.shiftKey) {
         event.preventDefault();
         event.stopImmediatePropagation();
-        applyVerdict("yes");
+        void handleCopy();
         return;
       }
-      if (key === "n") {
+      if (key === "n" || key === "N") {
         event.preventDefault();
         event.stopImmediatePropagation();
-        applyVerdict("no");
+        const next = nextAnnotatedLine(
+          currentAnnotations,
+          cursorLine,
+          key === "N" ? -1 : 1
+        );
+        if (next !== void 0) setCursorLine(next);
         return;
       }
       if (key === "Enter") {
@@ -2115,7 +2207,7 @@ function createAnnotateQuickView(ctx, bridge, consumeRequest) {
                   {
                     type: "button",
                     className: "ba-btn ba-btn-yes",
-                    title: "Mark Yes (y or Ctrl+Y)",
+                    title: "Mark Yes (Ctrl+Y)",
                     onClick: (e) => {
                       e.stopPropagation();
                       applyVerdict("yes", [line.index, line.index]);
@@ -2128,7 +2220,7 @@ function createAnnotateQuickView(ctx, bridge, consumeRequest) {
                   {
                     type: "button",
                     className: "ba-btn ba-btn-no",
-                    title: "Mark No (n or Ctrl+N)",
+                    title: "Mark No (Ctrl+N)",
                     onClick: (e) => {
                       e.stopPropagation();
                       applyVerdict("no", [line.index, line.index]);
@@ -2319,10 +2411,12 @@ function createAnnotateQuickView(ctx, bridge, consumeRequest) {
           h("span", { key: "jk" }, h("span", { className: "ba-kbd" }, "j/k"), " move"),
           h("span", { key: "sec" }, h("span", { className: "ba-kbd" }, "[[/]]"), " items"),
           h("span", { key: "v" }, h("span", { className: "ba-kbd" }, "v"), " range"),
-          h("span", { key: "yn" }, h("span", { className: "ba-kbd" }, "y"), "/", h("span", { className: "ba-kbd" }, "n"), " Yes/No"),
+          h("span", { key: "yn" }, h("span", { className: "ba-kbd" }, "^Y"), "/", h("span", { className: "ba-kbd" }, "^N"), " Yes/No"),
           h("span", { key: "ent" }, h("span", { className: "ba-kbd" }, "\u21B5"), " comment"),
           h("span", { key: "c" }, h("span", { className: "ba-kbd" }, "c"), " general"),
           h("span", { key: "d" }, h("span", { className: "ba-kbd" }, "d"), " remove"),
+          h("span", { key: "nn" }, h("span", { className: "ba-kbd" }, "n/N"), " notes"),
+          h("span", { key: "y" }, h("span", { className: "ba-kbd" }, "y"), " copy"),
           h("span", { key: "t" }, h("span", { className: "ba-kbd" }, "t"), " threads"),
           h("span", { key: "r" }, h("span", { className: "ba-kbd" }, "r"), " replies"),
           h("span", { key: "ins" }, h("span", { className: "ba-kbd" }, "\u21E7\u21B5"), " insert"),
@@ -2432,6 +2526,39 @@ function apply(ctx) {
     order: 61,
     allowInEditable: true,
     run: () => openAnnotator({ initialMode: "threads" })
+  });
+  ctx.effect(() => {
+    const win = globalThis.window;
+    const doc = globalThis.document;
+    if (!win || !doc?.body) return;
+    let pill = null;
+    const updatePill = (armed) => {
+      if (armed) {
+        if (!pill) {
+          pill = doc.createElement("div");
+          pill.className = "ba-chord-pill";
+          pill.textContent = "^H \u2192 r annotate \xB7 t threads \xB7 Esc cancel";
+          doc.body.append(pill);
+        }
+      } else if (pill) {
+        pill.remove();
+        pill = null;
+      }
+    };
+    const controller = createChordController({
+      isSuppressed: () => Boolean(doc.querySelector('[data-iloveitaly-annotate="root"]')),
+      onArmChange: updatePill,
+      onTrigger: (action) => openAnnotator(action === "threads" ? { initialMode: "threads" } : void 0)
+    });
+    const onKeyDown = (event) => {
+      controller.handleKeyDown(event);
+    };
+    win.addEventListener("keydown", onKeyDown, { capture: true });
+    return () => {
+      win.removeEventListener("keydown", onKeyDown, { capture: true });
+      controller.dispose();
+      updatePill(false);
+    };
   });
   ctx.conversation.registerMessageAction?.({
     id: "annotate-message-action",

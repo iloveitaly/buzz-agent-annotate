@@ -561,13 +561,19 @@ export function createAnnotateQuickView(
           return;
         }
         if (event.ctrlKey && !event.metaKey && !event.altKey) {
-          if (key.toLowerCase() === "y" && editor.kind === "line") {
+          if (
+            (key.toLowerCase() === "y" || event.code === "KeyY") &&
+            editor.kind === "line"
+          ) {
             event.preventDefault();
             event.stopImmediatePropagation();
             saveEditor("yes");
             return;
           }
-          if (key.toLowerCase() === "n" && editor.kind === "line") {
+          if (
+            (key.toLowerCase() === "n" || event.code === "KeyN") &&
+            editor.kind === "line"
+          ) {
             event.preventDefault();
             event.stopImmediatePropagation();
             saveEditor("no");
@@ -678,7 +684,7 @@ export function createAnnotateQuickView(
           setMode("annotate");
           return;
         }
-        if (key === "C" && event.shiftKey && !mod) {
+        if ((key === "y" && !mod && !event.shiftKey) || (key === "C" && event.shiftKey && !mod)) {
           event.preventDefault();
           event.stopImmediatePropagation();
           void handleCopy();
@@ -745,25 +751,25 @@ export function createAnnotateQuickView(
       }
 
       if (event.ctrlKey && !event.metaKey && !event.altKey) {
-        if (key.toLowerCase() === "y") {
+        if (key.toLowerCase() === "y" || event.code === "KeyY") {
           event.preventDefault();
           event.stopImmediatePropagation();
           applyVerdict("yes");
           return;
         }
-        if (key.toLowerCase() === "n") {
+        if (key.toLowerCase() === "n" || event.code === "KeyN") {
           event.preventDefault();
           event.stopImmediatePropagation();
           applyVerdict("no");
           return;
         }
-        if (key.toLowerCase() === "d") {
+        if (key.toLowerCase() === "d" || event.code === "KeyD") {
           event.preventDefault();
           event.stopImmediatePropagation();
           setCursorLine((i) => Math.min(Math.max(0, parsedLines.length - 1), i + 10));
           return;
         }
-        if (key.toLowerCase() === "u") {
+        if (key.toLowerCase() === "u" || event.code === "KeyU") {
           event.preventDefault();
           event.stopImmediatePropagation();
           setCursorLine((i) => Math.max(0, i - 10));
@@ -833,16 +839,21 @@ export function createAnnotateQuickView(
         setVisualAnchor((anchor) => (anchor === null ? cursorLine : null));
         return;
       }
-      if (key === "y") {
+      if (key === "y" && !event.shiftKey) {
         event.preventDefault();
         event.stopImmediatePropagation();
-        applyVerdict("yes");
+        void handleCopy();
         return;
       }
-      if (key === "n") {
+      if (key === "n" || key === "N") {
         event.preventDefault();
         event.stopImmediatePropagation();
-        applyVerdict("no");
+        const next = nextAnnotatedLine(
+          currentAnnotations,
+          cursorLine,
+          key === "N" ? -1 : 1,
+        );
+        if (next !== undefined) setCursorLine(next);
         return;
       }
       if (key === "Enter") {
@@ -1215,7 +1226,7 @@ export function createAnnotateQuickView(
                                   {
                                     type: "button",
                                     className: "ba-btn ba-btn-yes",
-                                    title: "Mark Yes (y or Ctrl+Y)",
+                                    title: "Mark Yes (Ctrl+Y)",
                                     onClick: (e: MouseEvent) => {
                                       e.stopPropagation();
                                       applyVerdict("yes", [line.index, line.index]);
@@ -1228,7 +1239,7 @@ export function createAnnotateQuickView(
                                   {
                                     type: "button",
                                     className: "ba-btn ba-btn-no",
-                                    title: "Mark No (n or Ctrl+N)",
+                                    title: "Mark No (Ctrl+N)",
                                     onClick: (e: MouseEvent) => {
                                       e.stopPropagation();
                                       applyVerdict("no", [line.index, line.index]);
@@ -1446,10 +1457,12 @@ export function createAnnotateQuickView(
               h("span", { key: "jk" }, h("span", { className: "ba-kbd" }, "j/k"), " move"),
               h("span", { key: "sec" }, h("span", { className: "ba-kbd" }, "[[/]]"), " items"),
               h("span", { key: "v" }, h("span", { className: "ba-kbd" }, "v"), " range"),
-              h("span", { key: "yn" }, h("span", { className: "ba-kbd" }, "y"), "/", h("span", { className: "ba-kbd" }, "n"), " Yes/No"),
+              h("span", { key: "yn" }, h("span", { className: "ba-kbd" }, "^Y"), "/", h("span", { className: "ba-kbd" }, "^N"), " Yes/No"),
               h("span", { key: "ent" }, h("span", { className: "ba-kbd" }, "↵"), " comment"),
               h("span", { key: "c" }, h("span", { className: "ba-kbd" }, "c"), " general"),
               h("span", { key: "d" }, h("span", { className: "ba-kbd" }, "d"), " remove"),
+              h("span", { key: "nn" }, h("span", { className: "ba-kbd" }, "n/N"), " notes"),
+              h("span", { key: "y" }, h("span", { className: "ba-kbd" }, "y"), " copy"),
               h("span", { key: "t" }, h("span", { className: "ba-kbd" }, "t"), " threads"),
               h("span", { key: "r" }, h("span", { className: "ba-kbd" }, "r"), " replies"),
               h("span", { key: "ins" }, h("span", { className: "ba-kbd" }, "⇧↵"), " insert"),
