@@ -1,0 +1,2061 @@
+// src/composer-bridge.ts
+var keyFor = (scope, channelId, threadRootId) => `${scope}::${channelId}::${threadRootId ?? ""}`;
+function isVisible(element) {
+  if (!element || !element.isConnected) return false;
+  const host = element.parentElement;
+  if (!host) return false;
+  const rect = host.getBoundingClientRect();
+  return rect.width > 0 || rect.height > 0;
+}
+function composerContainer(element) {
+  if (!element) return null;
+  return element.closest(
+    "[data-composer], form, [role='dialog'], [data-panel-workspace], [data-main-workspace]"
+  ) ?? element.parentElement;
+}
+async function writeClipboard(host, text) {
+  if (!text) return false;
+  try {
+    if (host?.writeClipboardText) {
+      await host.writeClipboardText(text);
+      return true;
+    }
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+  }
+  return false;
+}
+function createComposerBridge() {
+  const handles = /* @__PURE__ */ new Map();
+  let lastFocusedKey;
+  function register(handle) {
+    handles.set(handle.key, handle);
+    if (handle.threadRootId) {
+      lastFocusedKey = handle.key;
+    }
+    return () => {
+      if (handles.get(handle.key) === handle) {
+        handles.delete(handle.key);
+      }
+      if (lastFocusedKey === handle.key) {
+        lastFocusedKey = void 0;
+      }
+    };
+  }
+  function markFocused(key) {
+    if (handles.has(key)) {
+      lastFocusedKey = key;
+    }
+  }
+  function observeFocusIn(target) {
+    if (!(target instanceof Node)) return;
+    for (const handle of handles.values()) {
+      const container = composerContainer(handle.getElement());
+      if (container && container.contains(target)) {
+        lastFocusedKey = handle.key;
+        return;
+      }
+    }
+  }
+  function findHandle(target) {
+    const candidates = [...handles.values()].filter(
+      (handle) => handle.channelId === target.channelId && (handle.threadRootId ?? void 0) === (target.threadId ?? void 0) && (!target.scope || !handle.scope || handle.scope === target.scope)
+    );
+    return candidates.find((h) => !h.disabled && isVisible(h.getElement())) ?? candidates.find((h) => !h.disabled) ?? candidates[0];
+  }
+  function resolveActiveTarget(ctx) {
+    const activeEl = typeof document !== "undefined" ? document.activeElement : null;
+    const focus = ctx.reflect.get("conversationFocus")?.snapshot();
+    if (activeEl instanceof Node) {
+      const sorted = [...handles.values()].sort(
+        (a, b) => Number(Boolean(b.threadRootId)) - Number(Boolean(a.threadRootId))
+      );
+      for (const handle of sorted) {
+        const container = composerContainer(handle.getElement());
+        if (container && container.contains(activeEl) && isVisible(handle.getElement())) {
+          return {
+            scope: handle.scope,
+            channelId: handle.channelId,
+            ...handle.threadRootId ? { threadId: handle.threadRootId } : {}
+          };
+        }
+      }
+    }
+    const visibleThreadHandles = [...handles.values()].filter(
+      (handle) => Boolean(handle.threadRootId) && isVisible(handle.getElement())
+    );
+    if (visibleThreadHandles.length === 1 && (!focus || focus.pane === "main")) {
+      const threadHandle = visibleThreadHandles[0];
+      if (!focus?.threadId || focus.threadId === threadHandle.threadRootId) {
+        return {
+          scope: threadHandle.scope,
+          channelId: threadHandle.channelId,
+          threadId: threadHandle.threadRootId
+        };
+      }
+    }
+    if (lastFocusedKey) {
+      const last = handles.get(lastFocusedKey);
+      if (last && last.threadRootId && isVisible(last.getElement())) {
+        return {
+          scope: last.scope,
+          channelId: last.channelId,
+          threadId: last.threadRootId
+        };
+      }
+    }
+    if (focus?.channelId) {
+      return targetFromFocus(focus);
+    }
+    if (lastFocusedKey) {
+      const last = handles.get(lastFocusedKey);
+      if (last && isVisible(last.getElement())) {
+        return {
+          scope: last.scope,
+          channelId: last.channelId,
+          ...last.threadRootId ? { threadId: last.threadRootId } : {}
+        };
+      }
+    }
+    const navTarget = ctx.reflect.get("navigation")?.snapshot()?.entry?.target;
+    if (navTarget?.channelId) {
+      return {
+        channelId: navTarget.channelId,
+        ...navTarget.threadId ? { threadId: navTarget.threadId } : {}
+      };
+    }
+    const anyVisible = [...handles.values()].find((h) => isVisible(h.getElement()));
+    if (anyVisible) {
+      return {
+        scope: anyVisible.scope,
+        channelId: anyVisible.channelId,
+        ...anyVisible.threadRootId ? { threadId: anyVisible.threadRootId } : {}
+      };
+    }
+    return void 0;
+  }
+  async function deliverToComposer(target, text, host) {
+    const handle = findHandle(target);
+    if (handle && !handle.disabled) {
+      const inserted = handle.insertText(text);
+      if (inserted) {
+        handle.focus?.();
+        return {
+          ok: true,
+          mode: "composer",
+          destination: target.threadId ? "thread" : "channel"
+        };
+      }
+    }
+    if (await writeClipboard(host, text)) {
+      return { ok: true, mode: "clipboard", destination: "clipboard" };
+    }
+    return { ok: false, mode: "none", destination: "none" };
+  }
+  return {
+    keyFor,
+    register,
+    markFocused,
+    observeFocusIn,
+    findHandle,
+    resolveActiveTarget,
+    deliverToComposer
+  };
+}
+function targetFromFocus(focus) {
+  return {
+    scope: focus.scope?.communityOrigin,
+    channelId: focus.channelId,
+    ...focus.threadId ? { threadId: focus.threadId } : {}
+  };
+}
+
+// src/styles.ts
+var ANNOTATE_STYLES = `
+[data-iloveitaly-annotate="root"] {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  color: var(--text-standard, #1a1a1a);
+  font-family: inherit;
+  font-size: var(--type-size-14, 14px);
+  outline: none;
+}
+
+[data-iloveitaly-annotate="root"] * {
+  box-sizing: border-box;
+}
+
+.ba-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border-subtle, rgba(128, 128, 128, 0.2));
+  flex-shrink: 0;
+}
+
+.ba-header-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.ba-title {
+  font-weight: 600;
+  font-size: var(--type-size-14, 14px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ba-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: var(--type-size-12, 12px);
+  line-height: 1.3;
+  background: var(--affordance-subtle, rgba(128, 128, 128, 0.14));
+  color: var(--text-subtle, #666);
+  white-space: nowrap;
+}
+
+.ba-pill-accent {
+  background: rgba(59, 130, 246, 0.16);
+  color: var(--text-standard, inherit);
+  font-weight: 500;
+}
+
+.ba-pill-visual {
+  background: rgba(234, 179, 8, 0.22);
+  color: var(--text-standard, inherit);
+  font-weight: 600;
+}
+
+.ba-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.ba-btn {
+  appearance: none;
+  border: 1px solid var(--border-subtle, rgba(128, 128, 128, 0.25));
+  background: var(--affordance-subtle, rgba(128, 128, 128, 0.1));
+  color: var(--text-standard, inherit);
+  border-radius: 6px;
+  padding: 4px 9px;
+  font-size: var(--type-size-12, 12px);
+  line-height: 1.4;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.ba-btn:hover:not(:disabled) {
+  background: var(--affordance-subtle-hover, rgba(128, 128, 128, 0.18));
+}
+
+.ba-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.ba-btn-primary {
+  background: var(--affordance-accent, #2563eb);
+  border-color: transparent;
+  color: #fff;
+  font-weight: 500;
+}
+
+.ba-btn-primary:hover:not(:disabled) {
+  filter: brightness(1.08);
+  background: var(--affordance-accent, #2563eb);
+}
+
+.ba-btn-yes {
+  background: rgba(34, 139, 94, 0.18);
+  border-color: rgba(34, 139, 94, 0.35);
+}
+
+.ba-btn-no {
+  background: rgba(190, 56, 74, 0.18);
+  border-color: rgba(190, 56, 74, 0.35);
+}
+
+.ba-kbd {
+  font-family: var(--font-system-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(128, 128, 128, 0.16);
+  opacity: 0.85;
+}
+
+.ba-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px 0;
+}
+
+.ba-empty {
+  padding: 28px 18px;
+  text-align: center;
+  color: var(--text-subtle, #666);
+}
+
+.ba-line-wrap {
+  border-left: 3px solid transparent;
+  transition: background 80ms ease;
+}
+
+.ba-line-wrap[data-active="true"] {
+  background: var(--affordance-selected, rgba(59, 130, 246, 0.12));
+  border-left-color: var(--affordance-accent, #3b82f6);
+}
+
+.ba-line-wrap[data-selected="true"] {
+  background: rgba(234, 179, 8, 0.16);
+  border-left-color: rgba(234, 179, 8, 0.85);
+}
+
+.ba-line-wrap[data-verdict="yes"] {
+  background: rgba(34, 139, 94, 0.08);
+}
+
+.ba-line-wrap[data-verdict="no"] {
+  background: rgba(190, 56, 74, 0.08);
+}
+
+.ba-line-wrap[data-verdict="comment"] {
+  background: rgba(59, 130, 246, 0.08);
+}
+
+.ba-line-wrap[data-active="true"][data-verdict="yes"] {
+  background: rgba(34, 139, 94, 0.16);
+}
+
+.ba-line-wrap[data-active="true"][data-verdict="no"] {
+  background: rgba(190, 56, 74, 0.16);
+}
+
+.ba-line-wrap[data-active="true"][data-verdict="comment"] {
+  background: rgba(59, 130, 246, 0.16);
+}
+
+.ba-line-row {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: baseline;
+  padding: 3px 14px 3px 8px;
+  cursor: pointer;
+}
+
+.ba-line-num {
+  text-align: right;
+  font-family: var(--font-system-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11px;
+  color: var(--text-subtle, #888);
+  user-select: none;
+  opacity: 0.7;
+}
+
+.ba-line-text {
+  white-space: pre-wrap;
+  word-break: break-word;
+  line-height: 1.5;
+}
+
+.ba-line-text[data-kind="heading"] {
+  font-weight: 700;
+  font-size: 15px;
+  padding-top: 4px;
+}
+
+.ba-line-text[data-kind="code"],
+.ba-line-text[data-kind="code-fence"] {
+  font-family: var(--font-system-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12.5px;
+  background: var(--surface-inset, rgba(128, 128, 128, 0.09));
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+
+.ba-line-text[data-kind="quote"] {
+  color: var(--text-subtle, #666);
+  border-left: 2px solid var(--border-prominent, rgba(128, 128, 128, 0.4));
+  padding-left: 8px;
+}
+
+.ba-line-text[data-kind="blank"] {
+  min-height: 14px;
+}
+
+.ba-line-note {
+  margin: 2px 14px 6px 52px;
+  padding: 5px 10px;
+  border-radius: 6px;
+  font-size: var(--type-size-12, 12px);
+  line-height: 1.4;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.ba-line-note[data-tone="yes"] {
+  background: rgba(34, 139, 94, 0.16);
+  border: 1px solid rgba(34, 139, 94, 0.35);
+}
+
+.ba-line-note[data-tone="no"] {
+  background: rgba(190, 56, 74, 0.16);
+  border: 1px solid rgba(190, 56, 74, 0.35);
+}
+
+.ba-line-note[data-tone="comment"] {
+  background: rgba(59, 130, 246, 0.14);
+  border: 1px solid rgba(59, 130, 246, 0.32);
+}
+
+.ba-note-label {
+  font-weight: 600;
+  margin-right: 6px;
+}
+
+.ba-note-remove {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: inherit;
+  opacity: 0.65;
+  cursor: pointer;
+  padding: 0 3px;
+  font-size: 12px;
+  line-height: 1;
+}
+
+.ba-note-remove:hover {
+  opacity: 1;
+}
+
+.ba-editor-drawer {
+  border-top: 1px solid var(--border-prominent, rgba(128, 128, 128, 0.3));
+  background: var(--surface-inset, rgba(128, 128, 128, 0.06));
+  padding: 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.ba-editor-quote {
+  margin: 0;
+  padding: 6px 10px;
+  border-left: 3px solid var(--affordance-accent, #3b82f6);
+  background: rgba(128, 128, 128, 0.08);
+  border-radius: 0 6px 6px 0;
+  font-size: var(--type-size-12, 12px);
+  max-height: 76px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.ba-textarea {
+  width: 100%;
+  resize: vertical;
+  min-height: 62px;
+  max-height: 160px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-prominent, rgba(128, 128, 128, 0.35));
+  background: var(--surface-panel, transparent);
+  color: var(--text-standard, inherit);
+  font-family: inherit;
+  font-size: var(--type-size-14, 14px);
+  line-height: 1.45;
+  outline: none;
+}
+
+.ba-textarea:focus {
+  border-color: var(--affordance-accent, #3b82f6);
+}
+
+.ba-editor-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ba-editor-hint {
+  font-size: var(--type-size-12, 12px);
+  color: var(--text-subtle, #777);
+}
+
+.ba-general-bar {
+  border-top: 1px solid var(--border-subtle, rgba(128, 128, 128, 0.2));
+  padding: 7px 14px;
+  background: rgba(59, 130, 246, 0.08);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: var(--type-size-12, 12px);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.ba-general-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.ba-picker-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 14px;
+  border-left: 3px solid transparent;
+  cursor: pointer;
+}
+
+.ba-picker-row[data-active="true"] {
+  background: var(--affordance-selected, rgba(59, 130, 246, 0.14));
+  border-left-color: var(--affordance-accent, #3b82f6);
+}
+
+.ba-picker-main {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.ba-picker-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--type-size-12, 12px);
+  color: var(--text-subtle, #777);
+  margin-bottom: 2px;
+}
+
+.ba-picker-preview {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: var(--type-size-14, 14px);
+}
+
+.ba-preview-pre {
+  margin: 0;
+  padding: 14px 16px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: var(--font-system-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.ba-status {
+  padding: 7px 14px;
+  font-size: var(--type-size-12, 12px);
+  border-top: 1px solid var(--border-subtle, rgba(128, 128, 128, 0.2));
+  background: var(--surface-inset, rgba(128, 128, 128, 0.08));
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.ba-status[data-tone="warn"] {
+  background: rgba(234, 179, 8, 0.18);
+}
+
+.ba-status[data-tone="error"] {
+  background: rgba(190, 56, 74, 0.18);
+}
+
+.ba-footer {
+  border-top: 1px solid var(--border-subtle, rgba(128, 128, 128, 0.2));
+  padding: 7px 14px;
+  font-size: 11.5px;
+  color: var(--text-subtle, #777);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  align-items: center;
+  flex-shrink: 0;
+}
+`;
+
+// src/messages.ts
+var HEX_64 = /^[0-9a-f]{64}$/;
+var MESSAGE_KINDS = [9, 40002];
+var EDIT_KIND = 40003;
+var DELETE_KIND = 5;
+function tagValue(event, name) {
+  return event.tags.find((tag) => tag[0] === name)?.[1];
+}
+function threadRootOf(event) {
+  const eTags = event.tags.filter((tag) => tag[0] === "e" && HEX_64.test(tag[1] ?? ""));
+  const explicitRoot = eTags.find((tag) => tag[3] === "root")?.[1];
+  if (explicitRoot) return explicitRoot;
+  const replyTag = eTags.find((tag) => tag[3] === "reply")?.[1];
+  if (replyTag) return replyTag;
+  return eTags[0]?.[1];
+}
+function resolveAuthorName(session, pubkey) {
+  const profile = session.profiles?.snapshot()?.get(pubkey);
+  const name = profile?.displayName?.trim() || profile?.name?.trim() || `${pubkey.slice(0, 8)}\u2026`;
+  return { name, isAgent: Boolean(profile?.isAgent) };
+}
+function materializeMessages(rawMessages, editEvents, deleteEvents, session, target) {
+  const deletedIds = /* @__PURE__ */ new Set();
+  for (const del of deleteEvents) {
+    if (del.kind !== DELETE_KIND) continue;
+    for (const tag of del.tags) {
+      if (tag[0] === "e" && tag[1]) deletedIds.add(tag[1]);
+    }
+  }
+  const latestEdit = /* @__PURE__ */ new Map();
+  for (const edit of editEvents) {
+    if (edit.kind !== EDIT_KIND) continue;
+    const originalId = tagValue(edit, "e");
+    if (!originalId) continue;
+    const prev = latestEdit.get(originalId);
+    if (!prev || edit.created_at >= prev.created_at) {
+      latestEdit.set(originalId, edit);
+    }
+  }
+  const byId = /* @__PURE__ */ new Map();
+  for (const event of rawMessages) {
+    if (!MESSAGE_KINDS.includes(event.kind)) continue;
+    if (deletedIds.has(event.id)) continue;
+    if (tagValue(event, "h") !== target.channelId) continue;
+    byId.set(event.id, event);
+  }
+  const filtered = [];
+  for (const event of byId.values()) {
+    const root = threadRootOf(event);
+    if (target.threadId) {
+      const isRoot = event.id === target.threadId;
+      const isReplyInThread = root === target.threadId;
+      if (!isRoot && !isReplyInThread) continue;
+    } else {
+      const isCopy = Boolean(tagValue(event, "buzz:copy-of"));
+      if (root && !isCopy) continue;
+    }
+    const edit = latestEdit.get(event.id);
+    const content = (edit ? edit.content : event.content).trim();
+    if (!content) continue;
+    const { name, isAgent } = resolveAuthorName(session, event.pubkey);
+    filtered.push({
+      id: event.id,
+      channelId: target.channelId,
+      ...target.threadId ? { threadRootId: target.threadId } : {},
+      authorId: event.pubkey,
+      authorName: name,
+      isAgent,
+      createdAt: event.created_at,
+      content
+    });
+  }
+  filtered.sort((a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id));
+  return filtered;
+}
+async function loadConversationMessages(session, target, options) {
+  const limit = options?.limit ?? 60;
+  const signal = options?.signal;
+  const filters = target.threadId ? [
+    {
+      ids: [target.threadId],
+      kinds: MESSAGE_KINDS,
+      "#h": [target.channelId],
+      limit: 1
+    },
+    {
+      kinds: MESSAGE_KINDS,
+      "#h": [target.channelId],
+      "#e": [target.threadId],
+      limit
+    },
+    {
+      kinds: [EDIT_KIND, DELETE_KIND],
+      "#h": [target.channelId],
+      limit: 100
+    }
+  ] : [
+    {
+      kinds: MESSAGE_KINDS,
+      "#h": [target.channelId],
+      limit
+    },
+    {
+      kinds: [EDIT_KIND, DELETE_KIND],
+      "#h": [target.channelId],
+      limit: 100
+    }
+  ];
+  const events = await session.read(filters, signal ? { signal } : void 0);
+  const rawMessages = events.filter((e) => MESSAGE_KINDS.includes(e.kind));
+  const edits = events.filter((e) => e.kind === EDIT_KIND);
+  const deletes = events.filter((e) => e.kind === DELETE_KIND);
+  return materializeMessages(rawMessages, edits, deletes, session, target);
+}
+function resolveReplyMentions(targetMessage, composerHandle, viewerPubkey) {
+  const keys = /* @__PURE__ */ new Set();
+  if (composerHandle) {
+    for (const recipient of composerHandle.audienceRecipients) {
+      if (HEX_64.test(recipient.pubkey)) keys.add(recipient.pubkey);
+    }
+    for (const recipient of composerHandle.recipients) {
+      if (HEX_64.test(recipient.pubkey)) keys.add(recipient.pubkey);
+    }
+  }
+  if (keys.size === 0 && targetMessage?.isAgent && targetMessage.authorId !== viewerPubkey && HEX_64.test(targetMessage.authorId)) {
+    keys.add(targetMessage.authorId);
+  }
+  return [...keys];
+}
+async function sendConsolidatedReply(session, target, content, mentions) {
+  if (target.threadId) {
+    return await session.messages.reply(
+      target.channelId,
+      target.threadId,
+      content,
+      mentions
+    );
+  }
+  return await session.messages.send(target.channelId, content, mentions);
+}
+
+// src/model.ts
+var HEADING_RE = /^(#{1,6})\s+\S/;
+var LIST_ITEM_RE = /^\s*(?:[-*+]|\d+[.)])\s+\S/;
+var FENCE_RE = /^\s*(?:`{3,}|~{3,})/;
+var QUOTE_RE = /^\s*>/;
+var LOCAL_FILE_LINK_RE = /\[([^\[\]]+)\]\(file:\/\/[^\s()]+\)/g;
+function parseMessageLines(content) {
+  const normalized = content.replace(/\r\n?/g, "\n");
+  const rawLines = normalized.split("\n");
+  const parsed = [];
+  let inCodeBlock = false;
+  let fenceChar = "";
+  let fenceLen = 0;
+  for (let i = 0; i < rawLines.length; i++) {
+    const raw = rawLines[i] ?? "";
+    const trimmed = raw.trim();
+    if (!inCodeBlock) {
+      const fenceMatch = FENCE_RE.exec(raw);
+      if (fenceMatch) {
+        const token = fenceMatch[0].trim();
+        inCodeBlock = true;
+        fenceChar = token[0] ?? "`";
+        fenceLen = token.length;
+        parsed.push({ index: i, raw, kind: "code-fence", jumpStop: false });
+        continue;
+      }
+    } else {
+      const closeRe = new RegExp(`^\\s*${fenceChar === "`" ? "`" : "~"}{${fenceLen},}\\s*$`);
+      if (closeRe.test(raw)) {
+        inCodeBlock = false;
+        fenceChar = "";
+        fenceLen = 0;
+        parsed.push({ index: i, raw, kind: "code-fence", jumpStop: false });
+        continue;
+      }
+      parsed.push({ index: i, raw, kind: "code", jumpStop: false });
+      continue;
+    }
+    if (trimmed === "") {
+      parsed.push({ index: i, raw, kind: "blank", jumpStop: false });
+      continue;
+    }
+    const headingMatch = HEADING_RE.exec(raw);
+    if (headingMatch) {
+      parsed.push({
+        index: i,
+        raw,
+        kind: "heading",
+        headingLevel: headingMatch[1]?.length ?? 1,
+        jumpStop: true
+      });
+      continue;
+    }
+    if (LIST_ITEM_RE.test(raw)) {
+      parsed.push({ index: i, raw, kind: "list", jumpStop: true });
+      continue;
+    }
+    if (QUOTE_RE.test(raw)) {
+      parsed.push({ index: i, raw, kind: "quote", jumpStop: false });
+      continue;
+    }
+    parsed.push({ index: i, raw, kind: "text", jumpStop: false });
+  }
+  return parsed;
+}
+function firstContentLine(lines) {
+  const found = lines.find((line) => line.kind !== "blank");
+  return found ? found.index : 0;
+}
+function jumpSectionLine(lines, current, direction) {
+  if (!lines.length) return 0;
+  for (let i = current + direction; i >= 0 && i < lines.length; i += direction) {
+    if (lines[i]?.jumpStop) return i;
+  }
+  return direction === 1 ? lines.length - 1 : 0;
+}
+function sliceLineRange(lines, startLine, endLine) {
+  const from = Math.max(0, Math.min(startLine, endLine));
+  const to = Math.min(lines.length - 1, Math.max(startLine, endLine));
+  return lines.slice(from, to + 1).map((line) => line.raw).join("\n").trim();
+}
+function normalizeRange(a, b) {
+  return a <= b ? [a, b] : [b, a];
+}
+function findAnnotationAtLine(annotations, line) {
+  return annotations.find((item) => item.startLine === line && item.endLine === line) ?? annotations.find((item) => line >= item.startLine && line <= item.endLine);
+}
+function upsertLineAnnotation(annotations, input) {
+  const comment = input.comment.trim();
+  const quote = input.quote.trim();
+  if (!comment || !quote) return annotations;
+  const [startLine, endLine] = normalizeRange(input.startLine, input.endLine);
+  const existingIndex = input.existingId ? annotations.findIndex((item) => item.id === input.existingId) : annotations.findIndex(
+    (item) => item.startLine === startLine && item.endLine === endLine
+  );
+  const nextItem = {
+    id: existingIndex >= 0 ? annotations[existingIndex].id : `ann-${startLine}-${endLine}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    startLine,
+    endLine,
+    quote,
+    comment,
+    ...input.verdict ? { verdict: input.verdict } : {}
+  };
+  const next = existingIndex >= 0 ? annotations.map((item, idx) => idx === existingIndex ? nextItem : item) : [...annotations, nextItem];
+  return sortAnnotations(next);
+}
+function toggleQuickVerdict(annotations, startLine, endLine, quote, verdict) {
+  const [from, to] = normalizeRange(startLine, endLine);
+  const existing = annotations.find(
+    (item) => item.startLine === from && item.endLine === to
+  );
+  if (existing && existing.verdict === verdict) {
+    return annotations.filter((item) => item.id !== existing.id);
+  }
+  return upsertLineAnnotation(annotations, {
+    startLine: from,
+    endLine: to,
+    quote,
+    comment: verdict === "yes" ? "Yes" : "No",
+    verdict,
+    existingId: existing?.id
+  });
+}
+function removeAnnotationById(annotations, id) {
+  return annotations.filter((item) => item.id !== id);
+}
+function sortAnnotations(annotations) {
+  return [...annotations].sort(
+    (a, b) => a.startLine - b.startLine || a.endLine - b.endLine
+  );
+}
+function nextAnnotatedLine(annotations, currentLine, direction) {
+  const sorted = sortAnnotations(annotations);
+  if (!sorted.length) return void 0;
+  if (direction === 1) {
+    const after = sorted.find((item) => item.startLine > currentLine);
+    return (after ?? sorted[0])?.startLine;
+  }
+  const before = [...sorted].reverse().find((item) => item.startLine < currentLine);
+  return (before ?? sorted[sorted.length - 1])?.startLine;
+}
+function stripLocalFileLinks(value) {
+  return value.replace(LOCAL_FILE_LINK_RE, "$1");
+}
+function formatSingleNote(note, stripFileUrls) {
+  const rawQuote = stripFileUrls ? stripLocalFileLinks(note.quote) : note.quote;
+  const quoted = rawQuote.replace(/\r\n?/g, "\n").split("\n").map((line) => line === "" ? ">" : `> ${line}`).join("\n");
+  const comment = note.comment.replace(/\r\n?/g, "\n").trim();
+  if (!comment.includes("\n")) {
+    return `${quoted}
+
+Feedback: ${comment}`;
+  }
+  let fenceLen = 3;
+  for (const match of comment.matchAll(/~+/g)) {
+    fenceLen = Math.max(fenceLen, match[0].length + 1);
+  }
+  const fence = "~".repeat(fenceLen);
+  return `${quoted}
+
+Feedback:
+
+${fence}
+${comment}
+${fence}`;
+}
+function formatDraftPayload(messages, annotationsByMessage, generalComment, options = {}) {
+  const stripFileUrls = options.stripFileUrls !== false;
+  const sections = [];
+  for (let i = 0; i < messages.length; i++) {
+    const message = messages[i];
+    if (!message) continue;
+    const notes = sortAnnotations(annotationsByMessage[message.id] ?? []);
+    if (!notes.length) continue;
+    const body = notes.map((note) => formatSingleNote(note, stripFileUrls)).join("\n\n");
+    sections.push({ replyIndex: i + 1, body });
+  }
+  const trimmedGeneral = generalComment.replace(/\r\n?/g, "\n").trim();
+  if (!sections.length && !trimmedGeneral) return "";
+  const parts = [];
+  if (sections.length === 1) {
+    if (options.heading) parts.push(options.heading);
+    parts.push(sections[0].body);
+  } else if (sections.length > 1) {
+    const multiHeading = options.heading === void 0 ? "Feedback on your previous replies:" : options.heading;
+    if (multiHeading) parts.push(multiHeading);
+    for (const section of sections) {
+      parts.push(`## Reply ${section.replyIndex}
+
+${section.body}`);
+    }
+  }
+  if (trimmedGeneral) {
+    parts.push(trimmedGeneral);
+  }
+  return parts.join("\n\n");
+}
+function countAllAnnotations(annotationsByMessage, generalComment) {
+  let total = 0;
+  for (const list of Object.values(annotationsByMessage)) {
+    total += list.length;
+  }
+  if (generalComment.trim()) total += 1;
+  return total;
+}
+function summarizeMessage(content, maxLength = 96) {
+  const firstLine = content.replace(/\r\n?/g, "\n").split("\n").map((line) => line.trim()).find((line) => line.length > 0) ?? "(empty message)";
+  const cleaned = firstLine.replace(/^#{1,6}\s+/, "").replace(/\s+/g, " ");
+  return cleaned.length > maxLength ? `${cleaned.slice(0, maxLength - 1)}\u2026` : cleaned;
+}
+
+// src/ui.ts
+function relativeTime(unixSeconds) {
+  const diff = Math.max(0, Math.floor(Date.now() / 1e3) - unixSeconds);
+  if (diff < 60) return "just now";
+  if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
+  if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
+  return `${Math.floor(diff / 86400)}d ago`;
+}
+function createAnnotateQuickView(ctx, bridge, consumeRequest) {
+  const React = ctx.react;
+  const h = React.createElement;
+  return function AnnotateQuickView({ close }) {
+    const initialRequest = React.useMemo(() => consumeRequest(), []);
+    const [target, setTarget] = React.useState(
+      initialRequest?.target
+    );
+    const [loading, setLoading] = React.useState(true);
+    const [loadError, setLoadError] = React.useState(null);
+    const [messages, setMessages] = React.useState([]);
+    const [messageIndex, setMessageIndex] = React.useState(0);
+    const [mode, setMode] = React.useState("annotate");
+    const [pickerIndex, setPickerIndex] = React.useState(0);
+    const [cursorLine, setCursorLine] = React.useState(0);
+    const [visualAnchor, setVisualAnchor] = React.useState(null);
+    const [annotationsByMessage, setAnnotationsByMessage] = React.useState({});
+    const [generalComment, setGeneralComment] = React.useState("");
+    const [editor, setEditor] = React.useState(null);
+    const [editorText, setEditorText] = React.useState("");
+    const [status, setStatus] = React.useState(null);
+    const [confirmDiscard, setConfirmDiscard] = React.useState(false);
+    const [busy, setBusy] = React.useState(false);
+    const rootRef = React.useRef(null);
+    const textareaRef = React.useRef(null);
+    const lineRefs = React.useRef({});
+    const pendingChordRef = React.useRef(null);
+    const currentMessage = messages[messageIndex];
+    const parsedLines = React.useMemo(
+      () => parseMessageLines(currentMessage?.content ?? ""),
+      [currentMessage?.content]
+    );
+    const currentAnnotations = currentMessage ? annotationsByMessage[currentMessage.id] ?? [] : [];
+    const totalNotes = countAllAnnotations(annotationsByMessage, generalComment);
+    const payload = React.useMemo(
+      () => formatDraftPayload(messages, annotationsByMessage, generalComment),
+      [messages, annotationsByMessage, generalComment]
+    );
+    React.useEffect(() => {
+      const resolvedTarget = initialRequest?.target ?? bridge.resolveActiveTarget(ctx);
+      if (!resolvedTarget) {
+        setLoading(false);
+        setLoadError("Open a channel, Solo chat, DM, or thread first.");
+        return;
+      }
+      setTarget(resolvedTarget);
+      const connection = ctx.relay.snapshot();
+      if (connection.status !== "ready" || !connection.session) {
+        setLoading(false);
+        setLoadError("Buzz is not connected to a community relay yet.");
+        return;
+      }
+      const abort = new AbortController();
+      void (async () => {
+        try {
+          let loaded = await loadConversationMessages(
+            connection.session,
+            resolvedTarget,
+            { signal: abort.signal }
+          );
+          if (initialRequest?.fallbackMessage && !loaded.some((m) => m.id === initialRequest.fallbackMessage.id)) {
+            loaded = [initialRequest.fallbackMessage, ...loaded];
+          }
+          if (abort.signal.aborted) return;
+          setMessages(loaded);
+          if (!loaded.length) {
+            setLoadError(
+              resolvedTarget.threadId ? "No messages found in this thread." : "No messages found in this conversation."
+            );
+          } else {
+            const preferredIdx = initialRequest?.preferredMessageId ? loaded.findIndex((m) => m.id === initialRequest.preferredMessageId) : -1;
+            const startIdx = preferredIdx >= 0 ? preferredIdx : 0;
+            setMessageIndex(startIdx);
+            setPickerIndex(startIdx);
+            const firstLines = parseMessageLines(loaded[startIdx].content);
+            setCursorLine(firstContentLine(firstLines));
+          }
+        } catch (err) {
+          if (abort.signal.aborted) return;
+          setLoadError(
+            err instanceof Error ? err.message : "Could not load messages."
+          );
+        } finally {
+          if (!abort.signal.aborted) setLoading(false);
+        }
+      })();
+      return () => abort.abort();
+    }, []);
+    React.useEffect(() => {
+      if (mode !== "annotate") return;
+      const el = lineRefs.current[cursorLine];
+      if (el && typeof el.scrollIntoView === "function") {
+        el.scrollIntoView({ block: "nearest" });
+      }
+    }, [cursorLine, mode, messageIndex]);
+    React.useEffect(() => {
+      if (editor) {
+        const area = textareaRef.current;
+        if (area) {
+          area.focus();
+          area.setSelectionRange(area.value.length, area.value.length);
+        }
+      } else {
+        rootRef.current?.focus();
+      }
+    }, [editor, loading]);
+    const activeRange = () => visualAnchor !== null ? normalizeRange(visualAnchor, cursorLine) : [cursorLine, cursorLine];
+    const selectMessage = (index) => {
+      const clamped = Math.max(0, Math.min(messages.length - 1, index));
+      const msg = messages[clamped];
+      if (!msg) return;
+      setMessageIndex(clamped);
+      setPickerIndex(clamped);
+      setVisualAnchor(null);
+      setEditor(null);
+      setConfirmDiscard(false);
+      setCursorLine(firstContentLine(parseMessageLines(msg.content)));
+      setMode("annotate");
+    };
+    const applyVerdict = (verdict, rangeOverride) => {
+      if (!currentMessage) return;
+      const [from, to] = rangeOverride ?? activeRange();
+      const quote = sliceLineRange(parsedLines, from, to);
+      if (!quote) {
+        setStatus({ tone: "warn", text: "Move to a non-empty line to annotate." });
+        return;
+      }
+      setAnnotationsByMessage((prev) => ({
+        ...prev,
+        [currentMessage.id]: toggleQuickVerdict(
+          prev[currentMessage.id] ?? [],
+          from,
+          to,
+          quote,
+          verdict
+        )
+      }));
+      setVisualAnchor(null);
+      setEditor(null);
+      setConfirmDiscard(false);
+      setStatus(null);
+    };
+    const openLineEditor = (lineOverride) => {
+      if (!currentMessage) return;
+      const [from, to] = lineOverride !== void 0 ? [lineOverride, lineOverride] : activeRange();
+      const quote = sliceLineRange(parsedLines, from, to);
+      if (!quote) {
+        setStatus({ tone: "warn", text: "Move to a non-empty line to annotate." });
+        return;
+      }
+      const existing = from === to ? findAnnotationAtLine(currentAnnotations, from) : currentAnnotations.find((a) => a.startLine === from && a.endLine === to);
+      setEditor({
+        kind: "line",
+        startLine: existing ? existing.startLine : from,
+        endLine: existing ? existing.endLine : to,
+        quote: existing ? existing.quote : quote,
+        ...existing ? { existingId: existing.id } : {}
+      });
+      setEditorText(existing ? existing.comment : "");
+      setConfirmDiscard(false);
+      setStatus(null);
+    };
+    const openGeneralEditor = () => {
+      setEditor({ kind: "general" });
+      setEditorText(generalComment);
+      setConfirmDiscard(false);
+      setStatus(null);
+    };
+    const saveEditor = (overrideVerdict) => {
+      if (!editor) return;
+      if (editor.kind === "general") {
+        setGeneralComment(editorText.trim());
+        setEditor(null);
+        setStatus(null);
+        return;
+      }
+      if (!currentMessage) return;
+      const nextComment = overrideVerdict ? overrideVerdict === "yes" ? "Yes" : "No" : editorText.trim();
+      if (!nextComment) {
+        if (editor.existingId) {
+          setAnnotationsByMessage((prev) => ({
+            ...prev,
+            [currentMessage.id]: removeAnnotationById(
+              prev[currentMessage.id] ?? [],
+              editor.existingId
+            )
+          }));
+        }
+        setEditor(null);
+        setVisualAnchor(null);
+        return;
+      }
+      setAnnotationsByMessage((prev) => ({
+        ...prev,
+        [currentMessage.id]: upsertLineAnnotation(prev[currentMessage.id] ?? [], {
+          startLine: editor.startLine,
+          endLine: editor.endLine,
+          quote: editor.quote,
+          comment: nextComment,
+          ...overrideVerdict ? { verdict: overrideVerdict } : {},
+          ...editor.existingId ? { existingId: editor.existingId } : {}
+        })
+      }));
+      setEditor(null);
+      setVisualAnchor(null);
+      setStatus(null);
+    };
+    const removeCurrentLineAnnotation = () => {
+      if (!currentMessage) return;
+      const existing = findAnnotationAtLine(currentAnnotations, cursorLine);
+      if (!existing) return;
+      setAnnotationsByMessage((prev) => ({
+        ...prev,
+        [currentMessage.id]: removeAnnotationById(
+          prev[currentMessage.id] ?? [],
+          existing.id
+        )
+      }));
+      setStatus(null);
+    };
+    const handleCopy = async () => {
+      if (!payload) {
+        setStatus({ tone: "warn", text: "Add at least one annotation or general comment first." });
+        return;
+      }
+      const ok = await writeClipboard(ctx.reflect.get("host"), payload);
+      setStatus(
+        ok ? { tone: "info", text: "Copied formatted annotations to clipboard." } : { tone: "error", text: "Could not access clipboard." }
+      );
+    };
+    const handleInsert = async () => {
+      if (!payload) {
+        setStatus({ tone: "warn", text: "Add at least one annotation or general comment first." });
+        return;
+      }
+      if (!target || busy) return;
+      setBusy(true);
+      try {
+        const result = await bridge.deliverToComposer(
+          target,
+          payload,
+          ctx.reflect.get("host")
+        );
+        if (result.ok && result.mode === "composer") {
+          close();
+          return;
+        }
+        if (result.ok && result.mode === "clipboard") {
+          setStatus({
+            tone: "info",
+            text: "Composer unavailable \u2014 copied annotations to clipboard instead."
+          });
+          return;
+        }
+        setStatus({ tone: "error", text: "Could not insert into composer or copy." });
+      } finally {
+        setBusy(false);
+      }
+    };
+    const handleSend = async () => {
+      if (!payload) {
+        setStatus({ tone: "warn", text: "Add at least one annotation or general comment first." });
+        return;
+      }
+      if (!target || busy) return;
+      const connection = ctx.relay.snapshot();
+      if (connection.status !== "ready" || !connection.session) {
+        setStatus({ tone: "error", text: "Buzz is not connected to the relay." });
+        return;
+      }
+      setBusy(true);
+      setStatus({ tone: "info", text: "Sending annotated reply\u2026" });
+      try {
+        const handle = bridge.findHandle(target);
+        const mentions = resolveReplyMentions(
+          currentMessage,
+          handle,
+          connection.session.viewer
+        );
+        await sendConsolidatedReply(connection.session, target, payload, mentions);
+        close();
+      } catch (err) {
+        setStatus({
+          tone: "error",
+          text: err instanceof Error ? err.message : "Failed to send reply."
+        });
+      } finally {
+        setBusy(false);
+      }
+    };
+    const requestClose = () => {
+      if (totalNotes > 0 && !confirmDiscard) {
+        setConfirmDiscard(true);
+        setStatus({
+          tone: "warn",
+          text: `Discard ${totalNotes} unsaved ${totalNotes === 1 ? "note" : "notes"}? Press Esc/q again to discard, \u21E7\u21B5 to insert, or \u2318\u21B5 to send.`
+        });
+        return;
+      }
+      close();
+    };
+    const latestKeysRef = React.useRef(() => {
+    });
+    latestKeysRef.current = (event) => {
+      if (busy) return;
+      const key = event.key;
+      const mod = event.metaKey || event.ctrlKey;
+      if (editor) {
+        if (key === "Escape") {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          setEditor(null);
+          return;
+        }
+        if (event.ctrlKey && !event.metaKey && !event.altKey) {
+          if (key.toLowerCase() === "y" && editor.kind === "line") {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            saveEditor("yes");
+            return;
+          }
+          if (key.toLowerCase() === "n" && editor.kind === "line") {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            saveEditor("no");
+            return;
+          }
+        }
+        if (key === "Enter" && !event.shiftKey && !event.isComposing) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          saveEditor();
+          return;
+        }
+        return;
+      }
+      if (key === "Enter" && mod && !event.shiftKey) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        void handleSend();
+        return;
+      }
+      if (key === "Enter" && event.shiftKey && !mod) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        void handleInsert();
+        return;
+      }
+      if (mode === "preview") {
+        if (key === "Escape" || key === "p" || key === "q") {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          setMode("annotate");
+          return;
+        }
+        if (key === "C" && event.shiftKey && !mod) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          void handleCopy();
+        }
+        return;
+      }
+      if (mode === "picker") {
+        if (key === "Escape" || key === "q" || key === "r") {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          setMode("annotate");
+          return;
+        }
+        if (key === "j" || key === "ArrowDown") {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          setPickerIndex((i) => Math.min(Math.max(0, messages.length - 1), i + 1));
+          return;
+        }
+        if (key === "k" || key === "ArrowUp") {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          setPickerIndex((i) => Math.max(0, i - 1));
+          return;
+        }
+        if (key === "Enter") {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          selectMessage(pickerIndex);
+        }
+        return;
+      }
+      if (key === "Escape") {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (visualAnchor !== null) {
+          setVisualAnchor(null);
+          return;
+        }
+        requestClose();
+        return;
+      }
+      if (key === "q" && !mod) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        requestClose();
+        return;
+      }
+      if (confirmDiscard) {
+        setConfirmDiscard(false);
+        setStatus(null);
+      }
+      if (event.ctrlKey && !event.metaKey && !event.altKey) {
+        if (key.toLowerCase() === "y") {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          applyVerdict("yes");
+          return;
+        }
+        if (key.toLowerCase() === "n") {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          applyVerdict("no");
+          return;
+        }
+        if (key.toLowerCase() === "d") {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          setCursorLine((i) => Math.min(Math.max(0, parsedLines.length - 1), i + 10));
+          return;
+        }
+        if (key.toLowerCase() === "u") {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          setCursorLine((i) => Math.max(0, i - 10));
+          return;
+        }
+      }
+      if (mod) return;
+      const now = Date.now();
+      const prev = pendingChordRef.current;
+      if (prev && now - prev.at < 500) {
+        if (prev.key === "g" && key === "g") {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          pendingChordRef.current = null;
+          setCursorLine(0);
+          return;
+        }
+        if (prev.key === "]" && key === "]") {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          pendingChordRef.current = null;
+          setCursorLine((i) => jumpSectionLine(parsedLines, i, 1));
+          return;
+        }
+        if (prev.key === "[" && key === "[") {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          pendingChordRef.current = null;
+          setCursorLine((i) => jumpSectionLine(parsedLines, i, -1));
+          return;
+        }
+      }
+      if (key === "g" || key === "]" || key === "[") {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        pendingChordRef.current = { key, at: now };
+        return;
+      }
+      pendingChordRef.current = null;
+      if (key === "j" || key === "ArrowDown") {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (event.shiftKey && visualAnchor === null) setVisualAnchor(cursorLine);
+        setCursorLine((i) => Math.min(Math.max(0, parsedLines.length - 1), i + 1));
+        return;
+      }
+      if (key === "k" || key === "ArrowUp") {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (event.shiftKey && visualAnchor === null) setVisualAnchor(cursorLine);
+        setCursorLine((i) => Math.max(0, i - 1));
+        return;
+      }
+      if (key === "G" && event.shiftKey) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        setCursorLine(Math.max(0, parsedLines.length - 1));
+        return;
+      }
+      if (key === "v" || key === "V") {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        setVisualAnchor((anchor) => anchor === null ? cursorLine : null);
+        return;
+      }
+      if (key === "y") {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        applyVerdict("yes");
+        return;
+      }
+      if (key === "n") {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        applyVerdict("no");
+        return;
+      }
+      if (key === "Enter") {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        openLineEditor();
+        return;
+      }
+      if (key === "c") {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        openGeneralEditor();
+        return;
+      }
+      if (key === "d" || key === "x" || key === "Backspace") {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        removeCurrentLineAnnotation();
+        return;
+      }
+      if (key === "Tab") {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        const next = nextAnnotatedLine(
+          currentAnnotations,
+          cursorLine,
+          event.shiftKey ? -1 : 1
+        );
+        if (next !== void 0) setCursorLine(next);
+        return;
+      }
+      if (key === "p") {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        setMode("preview");
+        return;
+      }
+      if (key === "r") {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        setPickerIndex(messageIndex);
+        setMode("picker");
+        return;
+      }
+      if (key === "C" && event.shiftKey) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        void handleCopy();
+      }
+    };
+    React.useEffect(() => {
+      const listener = (event) => latestKeysRef.current(event);
+      window.addEventListener("keydown", listener, { capture: true });
+      return () => window.removeEventListener("keydown", listener, { capture: true });
+    }, []);
+    const [selFrom, selTo] = visualAnchor !== null ? normalizeRange(visualAnchor, cursorLine) : [-1, -1];
+    const notesEndingAt = React.useMemo(() => {
+      const map = /* @__PURE__ */ new Map();
+      for (const note of currentAnnotations) {
+        const list = map.get(note.endLine) ?? [];
+        list.push(note);
+        map.set(note.endLine, list);
+      }
+      return map;
+    }, [currentAnnotations]);
+    const scopeLabel = target?.threadId ? "Thread" : "Channel";
+    return h(
+      "div",
+      {
+        ref: rootRef,
+        tabIndex: -1,
+        "data-iloveitaly-annotate": "root"
+      },
+      // Header
+      h(
+        "header",
+        { className: "ba-header" },
+        h(
+          "div",
+          { className: "ba-header-left" },
+          h(
+            "span",
+            { className: "ba-title" },
+            currentMessage ? `${currentMessage.authorName} \xB7 ${relativeTime(currentMessage.createdAt)}` : "Annotate message"
+          ),
+          h("span", { className: "ba-pill" }, scopeLabel),
+          messages.length > 1 ? h("span", { className: "ba-pill" }, `${messageIndex + 1} / ${messages.length}`) : null,
+          totalNotes > 0 ? h(
+            "span",
+            { className: "ba-pill ba-pill-accent" },
+            `${totalNotes} ${totalNotes === 1 ? "note" : "notes"}`
+          ) : null,
+          visualAnchor !== null ? h(
+            "span",
+            { className: "ba-pill ba-pill-visual" },
+            `SELECT L${selFrom + 1}\u2013L${selTo + 1}`
+          ) : null
+        ),
+        h(
+          "div",
+          { className: "ba-header-actions" },
+          messages.length > 1 ? h(
+            "button",
+            {
+              type: "button",
+              className: "ba-btn",
+              onClick: () => setMode((m) => m === "picker" ? "annotate" : "picker")
+            },
+            "Replies ",
+            h("span", { className: "ba-kbd" }, "r")
+          ) : null,
+          h(
+            "button",
+            {
+              type: "button",
+              className: "ba-btn",
+              onClick: () => openGeneralEditor()
+            },
+            generalComment ? "Edit general " : "General ",
+            h("span", { className: "ba-kbd" }, "c")
+          ),
+          h(
+            "button",
+            {
+              type: "button",
+              className: "ba-btn",
+              disabled: !payload,
+              onClick: () => setMode((m) => m === "preview" ? "annotate" : "preview")
+            },
+            mode === "preview" ? "Back " : "Preview ",
+            h("span", { className: "ba-kbd" }, "p")
+          ),
+          h(
+            "button",
+            {
+              type: "button",
+              className: "ba-btn",
+              disabled: !payload || busy,
+              onClick: () => void handleInsert()
+            },
+            "Insert ",
+            h("span", { className: "ba-kbd" }, "\u21E7\u21B5")
+          ),
+          h(
+            "button",
+            {
+              type: "button",
+              className: "ba-btn ba-btn-primary",
+              disabled: !payload || busy,
+              onClick: () => void handleSend()
+            },
+            "Send ",
+            h("span", { className: "ba-kbd" }, "\u2318\u21B5")
+          )
+        )
+      ),
+      // Main scrollable area
+      h(
+        "div",
+        { className: "ba-body" },
+        loading ? h("div", { className: "ba-empty" }, "Loading latest message\u2026") : loadError ? h("div", { className: "ba-empty" }, loadError) : mode === "preview" ? h(
+          "pre",
+          { className: "ba-preview-pre" },
+          payload || "(No annotations yet \u2014 press p or Esc to return.)"
+        ) : mode === "picker" ? messages.map((msg, idx) => {
+          const count = (annotationsByMessage[msg.id] ?? []).length;
+          return h(
+            "div",
+            {
+              key: msg.id,
+              className: "ba-picker-row",
+              "data-active": idx === pickerIndex ? "true" : "false",
+              onClick: () => selectMessage(idx)
+            },
+            h(
+              "div",
+              { className: "ba-picker-main" },
+              h(
+                "div",
+                { className: "ba-picker-meta" },
+                h("strong", null, `#${idx + 1} ${msg.authorName}`),
+                h("span", null, relativeTime(msg.createdAt)),
+                msg.isAgent ? h("span", { className: "ba-pill" }, "Agent") : null
+              ),
+              h("div", { className: "ba-picker-preview" }, summarizeMessage(msg.content))
+            ),
+            count > 0 ? h(
+              "span",
+              { className: "ba-pill ba-pill-accent" },
+              `${count} ${count === 1 ? "note" : "notes"}`
+            ) : null
+          );
+        }) : parsedLines.map((line) => {
+          const isActive = line.index === cursorLine;
+          const isSelected = visualAnchor !== null && line.index >= selFrom && line.index <= selTo;
+          const covering = findAnnotationAtLine(
+            currentAnnotations,
+            line.index
+          );
+          const verdictTone = covering ? covering.verdict ?? "comment" : void 0;
+          const endingNotes = notesEndingAt.get(line.index) ?? [];
+          return h(
+            "div",
+            {
+              key: line.index,
+              ref: (el) => {
+                lineRefs.current[line.index] = el;
+              },
+              className: "ba-line-wrap",
+              "data-active": isActive ? "true" : "false",
+              "data-selected": isSelected ? "true" : "false",
+              ...verdictTone ? { "data-verdict": verdictTone } : {}
+            },
+            h(
+              "div",
+              {
+                className: "ba-line-row",
+                onClick: () => {
+                  setCursorLine(line.index);
+                  if (visualAnchor !== null) setVisualAnchor(null);
+                },
+                onDoubleClick: () => openLineEditor(line.index)
+              },
+              h("span", { className: "ba-line-num" }, String(line.index + 1)),
+              h(
+                "span",
+                {
+                  className: "ba-line-text",
+                  "data-kind": line.kind
+                },
+                line.raw || " "
+              ),
+              isActive && !editor && line.kind !== "blank" ? h(
+                "span",
+                {
+                  style: {
+                    display: "inline-flex",
+                    gap: "4px",
+                    flexShrink: 0
+                  }
+                },
+                h(
+                  "button",
+                  {
+                    type: "button",
+                    className: "ba-btn ba-btn-yes",
+                    title: "Mark Yes (y or Ctrl+Y)",
+                    onClick: (e) => {
+                      e.stopPropagation();
+                      applyVerdict("yes", [line.index, line.index]);
+                    }
+                  },
+                  "Yes"
+                ),
+                h(
+                  "button",
+                  {
+                    type: "button",
+                    className: "ba-btn ba-btn-no",
+                    title: "Mark No (n or Ctrl+N)",
+                    onClick: (e) => {
+                      e.stopPropagation();
+                      applyVerdict("no", [line.index, line.index]);
+                    }
+                  },
+                  "No"
+                ),
+                h(
+                  "button",
+                  {
+                    type: "button",
+                    className: "ba-btn",
+                    title: "Add comment (Enter)",
+                    onClick: (e) => {
+                      e.stopPropagation();
+                      openLineEditor(line.index);
+                    }
+                  },
+                  "Note"
+                )
+              ) : null
+            ),
+            ...endingNotes.map(
+              (note) => h(
+                "div",
+                {
+                  key: note.id,
+                  className: "ba-line-note",
+                  "data-tone": note.verdict ?? "comment",
+                  onClick: () => {
+                    setCursorLine(note.startLine);
+                    setEditor({
+                      kind: "line",
+                      startLine: note.startLine,
+                      endLine: note.endLine,
+                      quote: note.quote,
+                      existingId: note.id
+                    });
+                    setEditorText(note.comment);
+                  }
+                },
+                h(
+                  "span",
+                  null,
+                  h(
+                    "span",
+                    { className: "ba-note-label" },
+                    note.startLine === note.endLine ? `L${note.startLine + 1}` : `L${note.startLine + 1}\u2013L${note.endLine + 1}`
+                  ),
+                  note.comment
+                ),
+                h(
+                  "button",
+                  {
+                    type: "button",
+                    className: "ba-note-remove",
+                    ariaLabel: "Remove annotation",
+                    title: "Remove annotation (d)",
+                    onClick: (e) => {
+                      e.stopPropagation();
+                      if (!currentMessage) return;
+                      setAnnotationsByMessage((prev) => ({
+                        ...prev,
+                        [currentMessage.id]: removeAnnotationById(
+                          prev[currentMessage.id] ?? [],
+                          note.id
+                        )
+                      }));
+                    }
+                  },
+                  "\xD7"
+                )
+              )
+            )
+          );
+        })
+      ),
+      // General comment summary bar (when set and editor closed)
+      generalComment && !editor ? h(
+        "div",
+        {
+          className: "ba-general-bar",
+          onClick: () => openGeneralEditor(),
+          title: "Click or press c to edit general comment"
+        },
+        h(
+          "span",
+          { className: "ba-general-text" },
+          h("strong", null, "General comment: "),
+          generalComment
+        ),
+        h(
+          "button",
+          {
+            type: "button",
+            className: "ba-note-remove",
+            ariaLabel: "Clear general comment",
+            onClick: (e) => {
+              e.stopPropagation();
+              setGeneralComment("");
+            }
+          },
+          "\xD7"
+        )
+      ) : null,
+      // Inline line-comment or general-comment editor drawer
+      editor ? h(
+        "div",
+        { className: "ba-editor-drawer" },
+        editor.kind === "line" ? h("blockquote", { className: "ba-editor-quote" }, editor.quote) : h("strong", null, "General comment (appended to line annotations)"),
+        h("textarea", {
+          ref: textareaRef,
+          className: "ba-textarea",
+          value: editorText,
+          placeholder: editor.kind === "line" ? "Write feedback for this line\u2026 (Enter to save, Shift+Enter for newline, Ctrl+Y/N for Yes/No)" : "Write overall feedback to append alongside your line annotations\u2026",
+          onChange: (e) => setEditorText(e.target.value)
+        }),
+        h(
+          "div",
+          { className: "ba-editor-bar" },
+          h(
+            "span",
+            { className: "ba-editor-hint" },
+            editor.kind === "line" ? "Enter save \xB7 Shift+Enter newline \xB7 Ctrl+Y Yes \xB7 Ctrl+N No \xB7 Esc cancel" : "Enter save \xB7 Shift+Enter newline \xB7 Empty clears \xB7 Esc cancel"
+          ),
+          h(
+            "div",
+            { style: { display: "flex", gap: "6px" } },
+            editor.kind === "line" ? h(
+              "button",
+              {
+                type: "button",
+                className: "ba-btn ba-btn-yes",
+                onClick: () => saveEditor("yes")
+              },
+              "Yes"
+            ) : null,
+            editor.kind === "line" ? h(
+              "button",
+              {
+                type: "button",
+                className: "ba-btn ba-btn-no",
+                onClick: () => saveEditor("no")
+              },
+              "No"
+            ) : null,
+            h(
+              "button",
+              {
+                type: "button",
+                className: "ba-btn",
+                onClick: () => setEditor(null)
+              },
+              "Cancel"
+            ),
+            h(
+              "button",
+              {
+                type: "button",
+                className: "ba-btn ba-btn-primary",
+                onClick: () => saveEditor()
+              },
+              "Save"
+            )
+          )
+        )
+      ) : null,
+      // Status / warning banner
+      status ? h(
+        "div",
+        {
+          className: "ba-status",
+          "data-tone": status.tone,
+          role: status.tone === "error" ? "alert" : "status"
+        },
+        h("span", null, status.text)
+      ) : null,
+      // Footer key legend
+      h(
+        "footer",
+        { className: "ba-footer" },
+        h("span", null, h("span", { className: "ba-kbd" }, "j/k"), " move"),
+        h("span", null, h("span", { className: "ba-kbd" }, "[[/]]"), " items"),
+        h("span", null, h("span", { className: "ba-kbd" }, "v"), " range"),
+        h("span", null, h("span", { className: "ba-kbd" }, "y"), "/", h("span", { className: "ba-kbd" }, "n"), " Yes/No"),
+        h("span", null, h("span", { className: "ba-kbd" }, "\u21B5"), " comment"),
+        h("span", null, h("span", { className: "ba-kbd" }, "c"), " general"),
+        h("span", null, h("span", { className: "ba-kbd" }, "d"), " remove"),
+        h("span", null, h("span", { className: "ba-kbd" }, "Tab"), " next note"),
+        h("span", null, h("span", { className: "ba-kbd" }, "\u21E7C"), " copy"),
+        h("span", null, h("span", { className: "ba-kbd" }, "\u21E7\u21B5"), " insert"),
+        h("span", null, h("span", { className: "ba-kbd" }, "\u2318\u21B5"), " send")
+      )
+    );
+  };
+}
+
+// src/index.ts
+var QUICK_VIEW_ID = "annotate-message";
+var inject = ["react", "relay", "conversation", "shortcuts", "pages"];
+function apply(ctx) {
+  const React = ctx.react;
+  const h = React.createElement;
+  const bridge = createComposerBridge();
+  let pendingRequest;
+  ctx.effect(() => {
+    const doc = globalThis.document;
+    if (!doc?.head) return;
+    const style = doc.createElement("style");
+    style.dataset.plugin = "com.iloveitaly.annotate";
+    style.textContent = ANNOTATE_STYLES;
+    doc.head.append(style);
+    return () => style.remove();
+  });
+  ctx.effect(() => {
+    const doc = globalThis.document;
+    if (!doc) return;
+    const onFocusIn = (event) => bridge.observeFocusIn(event.target);
+    doc.addEventListener("focusin", onFocusIn, true);
+    return () => doc.removeEventListener("focusin", onFocusIn, true);
+  });
+  ctx.conversation.registerTool({
+    id: "composer-bridge",
+    title: "Annotate composer bridge",
+    order: 999,
+    component: function ComposerBridgeMarker(props) {
+      const markerRef = React.useRef(null);
+      const propsRef = React.useRef(props);
+      propsRef.current = props;
+      const handleKey = bridge.keyFor(props.scope, props.channelId, props.threadRootId);
+      React.useEffect(() => {
+        const unregister = bridge.register({
+          key: handleKey,
+          scope: propsRef.current.scope,
+          channelId: propsRef.current.channelId,
+          ...propsRef.current.threadRootId ? { threadRootId: propsRef.current.threadRootId } : {},
+          get disabled() {
+            return propsRef.current.disabled;
+          },
+          get recipients() {
+            return propsRef.current.recipients;
+          },
+          get audienceRecipients() {
+            return propsRef.current.audience?.recipients ?? [];
+          },
+          insertText: (text) => propsRef.current.insertText(text),
+          focus: () => propsRef.current.focus?.(),
+          getElement: () => markerRef.current
+        });
+        return unregister;
+      }, [handleKey]);
+      return h("span", {
+        ref: markerRef,
+        "data-iloveitaly-annotate": "composer-marker",
+        style: { display: "none" }
+      });
+    }
+  });
+  const openAnnotator = (request) => {
+    if (typeof ctx.pages.openQuickView !== "function") return;
+    const resolvedTarget = request?.target ?? bridge.resolveActiveTarget(ctx);
+    pendingRequest = resolvedTarget ? {
+      target: resolvedTarget,
+      ...request?.preferredMessageId ? { preferredMessageId: request.preferredMessageId } : {},
+      ...request?.fallbackMessage ? { fallbackMessage: request.fallbackMessage } : {}
+    } : void 0;
+    ctx.pages.openQuickView(QUICK_VIEW_ID);
+  };
+  if (typeof ctx.pages.registerQuickView === "function") {
+    ctx.pages.registerQuickView({
+      id: QUICK_VIEW_ID,
+      title: "Annotate message",
+      component: createAnnotateQuickView(ctx, bridge, () => {
+        const current = pendingRequest;
+        pendingRequest = void 0;
+        return current;
+      })
+    });
+  }
+  ctx.shortcuts.register({
+    id: "annotate-latest",
+    title: "Annotate latest message",
+    binding: { key: "d", mod: true, shift: true },
+    order: 60,
+    allowInEditable: true,
+    run: () => openAnnotator()
+  });
+  ctx.conversation.registerMessageAction?.({
+    id: "annotate-message-action",
+    title: "Annotate message",
+    group: "primary",
+    order: 55,
+    matches: (message) => Boolean((message.sourceContent ?? message.content)?.trim()),
+    component: function AnnotateMessageActionTrigger({ message, session, close }) {
+      React.useEffect(() => {
+        const activeTarget = bridge.resolveActiveTarget(ctx);
+        const effectiveThread = message.threadRootId ?? (activeTarget?.channelId === message.channelId ? activeTarget.threadId : void 0);
+        const profile = session.profiles?.snapshot()?.get(message.authorId);
+        const authorName = profile?.displayName?.trim() || profile?.name?.trim() || `${message.authorId.slice(0, 8)}\u2026`;
+        close();
+        openAnnotator({
+          target: {
+            channelId: message.channelId,
+            ...effectiveThread ? { threadId: effectiveThread } : {}
+          },
+          preferredMessageId: message.id,
+          fallbackMessage: {
+            id: message.id,
+            channelId: message.channelId,
+            ...effectiveThread ? { threadRootId: effectiveThread } : {},
+            authorId: message.authorId,
+            authorName,
+            isAgent: Boolean(profile?.isAgent),
+            createdAt: message.createdAt,
+            content: (message.sourceContent ?? message.content).trim()
+          }
+        });
+      }, [message.id]);
+      return null;
+    }
+  });
+}
+export {
+  apply,
+  inject
+};

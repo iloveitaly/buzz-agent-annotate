@@ -118,15 +118,15 @@ export type ChannelMessageLike = Readonly<{
   channelId: string;
   threadRootId?: string;
   content: string;
-  authorId?: string;
-  pubkey?: string;
-  createdAt?: number;
+  sourceContent?: string;
+  authorId: string;
+  createdAt: number;
 }>;
 
-export type MessageActionContext = Readonly<{
-  channelId: string;
-  threadRootId?: string;
+export type MessageActionComponentProps = Readonly<{
   message: ChannelMessageLike;
+  session: RelaySession;
+  close(): void;
 }>;
 
 export type ConversationService = Readonly<{
@@ -138,11 +138,11 @@ export type ConversationService = Readonly<{
   }>): void;
   registerMessageAction?(action: Readonly<{
     id: string;
-    label: string;
+    title: string;
     group?: "primary" | "share" | "more";
     order?: number;
-    eligible?(context: MessageActionContext): boolean;
-    onSelect(context: MessageActionContext): void | Promise<void>;
+    matches(message: ChannelMessageLike, session: RelaySession): boolean;
+    component: (props: MessageActionComponentProps) => unknown;
   }>): void;
 }>;
 
