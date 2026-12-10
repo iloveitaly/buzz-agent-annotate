@@ -1,6 +1,5 @@
 // Buzz plugin entry point: keyboard-first line-by-line annotation for channels, Solo chats, and threads.
 import type { BuzzContext, ComposerToolProps } from "./buzz-types";
-import { createChordController } from "./chord";
 import { createComposerBridge } from "./composer-bridge";
 import { ANNOTATE_STYLES } from "./styles";
 import { createAnnotateQuickView, type OpenRequest } from "./ui";
@@ -110,16 +109,17 @@ export function apply(ctx: BuzzContext): void {
     });
   }
 
-  // On macOS, Control+R is completely unbound in Buzz (Reload Buzz is Cmd+R).
-  // Elsewhere Control is Mod (Ctrl+R reloads Buzz), so fall back to Ctrl+Shift+D / Ctrl+Shift+T.
+  // On macOS, Control+Shift+R / Control+Shift+T are completely unbound in Buzz
+  // (Reload+restart is Cmd+Shift+R and Activity Threads is Cmd+Shift+T).
+  // Elsewhere Control is Mod, so fall back to Ctrl+Shift+D / Ctrl+Shift+Alt+D.
   const isApple = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "");
 
-  // Register global keyboard shortcuts (rebindable anytime in Settings -> Shortcuts).
+  // Register native Buzz shortcuts (fully visible and rebindable in Settings -> Shortcuts).
   ctx.shortcuts.register({
     id: "annotate-latest",
     title: "Annotate latest message",
     binding: isApple
-      ? { key: "r", ctrl: true }
+      ? { key: "r", ctrl: true, shift: true }
       : { key: "d", mod: true, shift: true },
     order: 60,
     allowInEditable: true,
@@ -130,50 +130,11 @@ export function apply(ctx: BuzzContext): void {
     id: "annotate-pick-thread",
     title: "Annotate another thread",
     binding: isApple
-      ? { key: "r", ctrl: true, shift: true }
+      ? { key: "t", ctrl: true, shift: true }
       : { key: "d", mod: true, shift: true, alt: true },
     order: 61,
     allowInEditable: true,
     run: () => openAnnotator({ initialMode: "threads" }),
-  });
-
-  // Multi-chord sequence: Ctrl+H -> r (latest message) or Ctrl+H -> t / Shift+R (pick thread).
-  ctx.effect(() => {
-    const win = globalThis.window;
-    const doc = globalThis.document;
-    if (!win || !doc?.body) return;
-
-    let pill: HTMLDivElement | null = null;
-    const updatePill = (armed: boolean) => {
-      if (armed) {
-        if (!pill) {
-          pill = doc.createElement("div");
-          pill.className = "ba-chord-pill";
-          pill.textContent = "^H → r annotate · t threads · Esc cancel";
-          doc.body.append(pill);
-        }
-      } else if (pill) {
-        pill.remove();
-        pill = null;
-      }
-    };
-
-    const controller = createChordController({
-      isSuppressed: () => Boolean(doc.querySelector('[data-iloveitaly-annotate="root"]')),
-      onArmChange: updatePill,
-      onTrigger: (action) =>
-        openAnnotator(action === "threads" ? { initialMode: "threads" } : undefined),
-    });
-
-    const onKeyDown = (event: KeyboardEvent) => {
-      controller.handleKeyDown(event);
-    };
-    win.addEventListener("keydown", onKeyDown, { capture: true });
-    return () => {
-      win.removeEventListener("keydown", onKeyDown, { capture: true });
-      controller.dispose();
-      updatePill(false);
-    };
   });
 
   // Also add "Annotate message" to every message's ⋯ menu (works in channels, Solo chats, and threads).

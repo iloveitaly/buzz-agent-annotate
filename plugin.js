@@ -1,74 +1,3 @@
-// src/chord.ts
-var MODIFIER_ONLY_KEYS = /* @__PURE__ */ new Set(["Shift", "Control", "Alt", "Meta"]);
-function matchesLetter(event, letter) {
-  return event.key.toLowerCase() === letter || event.code === `Key${letter.toUpperCase()}`;
-}
-function createChordController(options) {
-  const timeoutMs = options.timeoutMs ?? 1e3;
-  let armed = false;
-  let timer;
-  const setArmed = (next) => {
-    if (armed === next) return;
-    armed = next;
-    if (timer !== void 0) {
-      clearTimeout(timer);
-      timer = void 0;
-    }
-    if (next) {
-      timer = setTimeout(() => setArmed(false), timeoutMs);
-    }
-    options.onArmChange?.(next);
-  };
-  const handleKeyDown = (event) => {
-    if (options.isSuppressed?.()) {
-      if (armed) setArmed(false);
-      return false;
-    }
-    if (armed) {
-      if (MODIFIER_ONLY_KEYS.has(event.key)) {
-        return false;
-      }
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        setArmed(false);
-        return true;
-      }
-      if (!event.metaKey && !event.altKey) {
-        if (matchesLetter(event, "r") && !event.shiftKey) {
-          event.preventDefault();
-          event.stopImmediatePropagation();
-          setArmed(false);
-          options.onTrigger("latest");
-          return true;
-        }
-        if (matchesLetter(event, "r") && event.shiftKey || matchesLetter(event, "t")) {
-          event.preventDefault();
-          event.stopImmediatePropagation();
-          setArmed(false);
-          options.onTrigger("threads");
-          return true;
-        }
-      }
-      setArmed(false);
-      return false;
-    }
-    if (event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && matchesLetter(event, "h")) {
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      setArmed(true);
-      return true;
-    }
-    return false;
-  };
-  const dispose = () => setArmed(false);
-  return {
-    handleKeyDown,
-    isArmed: () => armed,
-    dispose
-  };
-}
-
 // src/composer-bridge.ts
 var keyFor = (scope, channelId, threadRootId) => `${scope}::${channelId}::${threadRootId ?? ""}`;
 function isVisible(element) {
@@ -709,22 +638,6 @@ var ANNOTATE_STYLES = `
   gap: 6px 12px;
   align-items: center;
   flex-shrink: 0;
-}
-
-.ba-chord-pill {
-  position: fixed;
-  right: 16px;
-  bottom: 16px;
-  z-index: 9999;
-  padding: 6px 10px;
-  border-radius: 8px;
-  font-family: var(--font-system-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-  font-size: 12px;
-  background: var(--surface-panel, #1e1e1e);
-  color: var(--text-standard, #f5f5f5);
-  border: 1px solid var(--border-prominent, rgba(128, 128, 128, 0.35));
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.22);
-  pointer-events: none;
 }
 `;
 
@@ -2514,7 +2427,7 @@ function apply(ctx) {
   ctx.shortcuts.register({
     id: "annotate-latest",
     title: "Annotate latest message",
-    binding: isApple ? { key: "r", ctrl: true } : { key: "d", mod: true, shift: true },
+    binding: isApple ? { key: "r", ctrl: true, shift: true } : { key: "d", mod: true, shift: true },
     order: 60,
     allowInEditable: true,
     run: () => openAnnotator()
@@ -2522,43 +2435,10 @@ function apply(ctx) {
   ctx.shortcuts.register({
     id: "annotate-pick-thread",
     title: "Annotate another thread",
-    binding: isApple ? { key: "r", ctrl: true, shift: true } : { key: "d", mod: true, shift: true, alt: true },
+    binding: isApple ? { key: "t", ctrl: true, shift: true } : { key: "d", mod: true, shift: true, alt: true },
     order: 61,
     allowInEditable: true,
     run: () => openAnnotator({ initialMode: "threads" })
-  });
-  ctx.effect(() => {
-    const win = globalThis.window;
-    const doc = globalThis.document;
-    if (!win || !doc?.body) return;
-    let pill = null;
-    const updatePill = (armed) => {
-      if (armed) {
-        if (!pill) {
-          pill = doc.createElement("div");
-          pill.className = "ba-chord-pill";
-          pill.textContent = "^H \u2192 r annotate \xB7 t threads \xB7 Esc cancel";
-          doc.body.append(pill);
-        }
-      } else if (pill) {
-        pill.remove();
-        pill = null;
-      }
-    };
-    const controller = createChordController({
-      isSuppressed: () => Boolean(doc.querySelector('[data-iloveitaly-annotate="root"]')),
-      onArmChange: updatePill,
-      onTrigger: (action) => openAnnotator(action === "threads" ? { initialMode: "threads" } : void 0)
-    });
-    const onKeyDown = (event) => {
-      controller.handleKeyDown(event);
-    };
-    win.addEventListener("keydown", onKeyDown, { capture: true });
-    return () => {
-      win.removeEventListener("keydown", onKeyDown, { capture: true });
-      controller.dispose();
-      updatePill(false);
-    };
   });
   ctx.conversation.registerMessageAction?.({
     id: "annotate-message-action",

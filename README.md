@@ -4,10 +4,10 @@ Keyboard-first line-by-line annotation plugin for Buzz Desktop (`>= 1.0.14`), in
 
 ## Open the annotator
 
-- **Annotate latest message**: press **`Ctrl+H` then `r`** (`ctrl+h>r`, matching Rex Annotation) — or **`Ctrl+R`** on macOS (`Ctrl+Shift+D` on Windows/Linux) inside any channel, Solo chat, DM, or thread.
-- **Pick a different thread / conversation**: press **`Ctrl+H` then `t`** (or `Ctrl+H` then `Shift+R`), or **`Ctrl+Shift+R`** on macOS (`Ctrl+Shift+Alt+D` elsewhere) — or press **`t`** anytime inside the annotator to switch threads.
+- **Annotate latest message**: press **`Ctrl+Shift+R`** on macOS (`Ctrl+Shift+D` on Windows/Linux) inside any channel, Solo chat, DM, or thread.
+- **Pick a different thread / conversation**: press **`Ctrl+Shift+T`** on macOS (`Ctrl+Shift+Alt+D` elsewhere) — or press **`t`** anytime inside the annotator to switch threads.
 - **Message menu**: open **`⋯` → Annotate message** on any specific message.
-- Single-chord shortcuts are rebindable in **Buzz → Settings → Shortcuts**.
+- Both shortcuts are registered natively in **Buzz → Settings → Shortcuts** and can be rebound anytime.
 
 ## Keybindings
 
