@@ -112,13 +112,23 @@ export const ANNOTATE_STYLES = `
 }
 
 .ba-btn-yes {
-  background: rgba(34, 139, 94, 0.18);
-  border-color: rgba(34, 139, 94, 0.35);
+  background: color-mix(in srgb, #2d8a60 20%, transparent);
+  border-color: color-mix(in srgb, #2d8a60 48%, transparent);
+  color: var(--text-standard, inherit);
+}
+
+.ba-btn-yes:hover:not(:disabled) {
+  background: color-mix(in srgb, #2d8a60 30%, transparent);
 }
 
 .ba-btn-no {
-  background: rgba(190, 56, 74, 0.18);
-  border-color: rgba(190, 56, 74, 0.35);
+  background: color-mix(in srgb, #c94558 20%, transparent);
+  border-color: color-mix(in srgb, #c94558 48%, transparent);
+  color: var(--text-standard, inherit);
+}
+
+.ba-btn-no:hover:not(:disabled) {
+  background: color-mix(in srgb, #c94558 30%, transparent);
 }
 
 .ba-kbd {
@@ -159,27 +169,30 @@ export const ANNOTATE_STYLES = `
 }
 
 .ba-line-wrap[data-verdict="yes"] {
-  background: rgba(34, 139, 94, 0.08);
+  background: color-mix(in srgb, #2d8a60 11%, transparent);
 }
 
 .ba-line-wrap[data-verdict="no"] {
-  background: rgba(190, 56, 74, 0.08);
+  background: color-mix(in srgb, #c94558 11%, transparent);
 }
 
 .ba-line-wrap[data-verdict="comment"] {
-  background: rgba(59, 130, 246, 0.08);
+  background: color-mix(in srgb, #3b82f6 10%, transparent);
 }
 
 .ba-line-wrap[data-active="true"][data-verdict="yes"] {
-  background: rgba(34, 139, 94, 0.16);
+  background: color-mix(in srgb, #2d8a60 20%, transparent);
+  border-left-color: #2d8a60;
 }
 
 .ba-line-wrap[data-active="true"][data-verdict="no"] {
-  background: rgba(190, 56, 74, 0.16);
+  background: color-mix(in srgb, #c94558 20%, transparent);
+  border-left-color: #c94558;
 }
 
 .ba-line-wrap[data-active="true"][data-verdict="comment"] {
-  background: rgba(59, 130, 246, 0.16);
+  background: color-mix(in srgb, #3b82f6 18%, transparent);
+  border-left-color: #3b82f6;
 }
 
 .ba-line-row {
@@ -246,18 +259,21 @@ export const ANNOTATE_STYLES = `
 }
 
 .ba-line-note[data-tone="yes"] {
-  background: rgba(34, 139, 94, 0.16);
-  border: 1px solid rgba(34, 139, 94, 0.35);
+  background: color-mix(in srgb, #2d8a60 18%, transparent);
+  border: 1px solid color-mix(in srgb, #2d8a60 45%, transparent);
+  color: var(--text-standard, inherit);
 }
 
 .ba-line-note[data-tone="no"] {
-  background: rgba(190, 56, 74, 0.16);
-  border: 1px solid rgba(190, 56, 74, 0.35);
+  background: color-mix(in srgb, #c94558 18%, transparent);
+  border: 1px solid color-mix(in srgb, #c94558 45%, transparent);
+  color: var(--text-standard, inherit);
 }
 
 .ba-line-note[data-tone="comment"] {
-  background: rgba(59, 130, 246, 0.14);
-  border: 1px solid rgba(59, 130, 246, 0.32);
+  background: color-mix(in srgb, #3b82f6 16%, transparent);
+  border: 1px solid color-mix(in srgb, #3b82f6 42%, transparent);
+  color: var(--text-standard, inherit);
 }
 
 .ba-note-label {
