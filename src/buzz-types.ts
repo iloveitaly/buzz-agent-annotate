@@ -155,6 +155,8 @@ export type ConversationService = Readonly<{
   registerMessageAction?(action: Readonly<{
     id: string;
     title: string;
+    icon?: () => unknown;
+    placement?: "menu" | "toolbar";
     group?: "primary" | "share" | "more";
     order?: number;
     matches(message: ChannelMessageLike, session: RelaySession): boolean;

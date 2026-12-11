@@ -137,10 +137,31 @@ export function apply(ctx: BuzzContext): void {
     run: () => openAnnotator({ initialMode: "threads" }),
   });
 
-  // Also add "Annotate message" to every message's ⋯ menu (works in channels, Solo chats, and threads).
+  function AnnotateIcon() {
+    return h(
+      "svg",
+      {
+        width: 16,
+        height: 16,
+        viewBox: "0 0 24 24",
+        fill: "none",
+        stroke: "currentColor",
+        strokeWidth: 2,
+        strokeLinecap: "round",
+        strokeLinejoin: "round",
+        "aria-hidden": "true",
+      },
+      h("path", { d: "M4 20h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4" }),
+      h("path", { d: "M13.5 6.5l4 4" }),
+    );
+  }
+
+  // Add one-click hover-toolbar button (and right-click context menu entry) on every message.
   ctx.conversation.registerMessageAction?.({
     id: "annotate-message-action",
     title: "Annotate message",
+    icon: AnnotateIcon,
+    placement: "toolbar",
     group: "primary",
     order: 55,
     matches: (message) => Boolean((message.sourceContent ?? message.content)?.trim()),

@@ -46,7 +46,13 @@ describe("built plugin.js contract", () => {
     mod.apply(ctx);
 
     expect(registerTool).toHaveBeenCalledTimes(1);
-    expect(registerMessageAction).toHaveBeenCalledTimes(1);
+    expect(registerMessageAction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: "annotate-message-action",
+        placement: "toolbar",
+        icon: expect.any(Function),
+      }),
+    );
     expect(registerQuickView).toHaveBeenCalledWith(
       expect.objectContaining({ id: "annotate-message" }),
     );

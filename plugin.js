@@ -870,9 +870,21 @@ function summarizeMessage(content, maxLength = 96) {
 
 // src/messages.ts
 var HEX_64 = /^[0-9a-f]{64}$/;
+var SUB_SECOND = /^(0|[1-9]\d{0,2})$/;
 var MESSAGE_KINDS = [9, 40002];
 var EDIT_KIND = 40003;
 var DELETE_KIND = 5;
+function eventMs(event) {
+  const value = event.tags.find((tag) => tag[0] === "ms")?.[1];
+  const offset = value && SUB_SECOND.test(value) ? Number(value) : 0;
+  return event.created_at * 1e3 + offset;
+}
+function compareIds(a, b) {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+function compareEventsDesc(a, b) {
+  return eventMs(b) - eventMs(a) || compareIds(b.id, a.id);
+}
 function tagValue(event, name) {
   return event.tags.find((tag) => tag[0] === name)?.[1];
 }
@@ -903,7 +915,7 @@ function materializeMessages(rawMessages, editEvents, deleteEvents, session, tar
     const originalId = tagValue(edit, "e");
     if (!originalId) continue;
     const prev = latestEdit.get(originalId);
-    if (!prev || edit.created_at >= prev.created_at) {
+    if (!prev || compareEventsDesc(edit, prev) < 0) {
       latestEdit.set(originalId, edit);
     }
   }
@@ -937,10 +949,13 @@ function materializeMessages(rawMessages, editEvents, deleteEvents, session, tar
       authorName: name,
       isAgent,
       createdAt: event.created_at,
+      createdAtMs: eventMs(event),
       content
     });
   }
-  filtered.sort((a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id));
+  filtered.sort(
+    (a, b) => (b.createdAtMs ?? b.createdAt * 1e3) - (a.createdAtMs ?? a.createdAt * 1e3) || compareIds(b.id, a.id)
+  );
   return filtered;
 }
 async function loadConversationMessages(session, target, options) {
@@ -996,7 +1011,7 @@ function materializeChannelThreads(rawMessages, editEvents, deleteEvents, sessio
     const originalId = tagValue(edit, "e");
     if (!originalId) continue;
     const prev = latestEdit.get(originalId);
-    if (!prev || edit.created_at >= prev.created_at) {
+    if (!prev || compareEventsDesc(edit, prev) < 0) {
       latestEdit.set(originalId, edit);
     }
   }
@@ -1020,7 +1035,7 @@ function materializeChannelThreads(rawMessages, editEvents, deleteEvents, sessio
   }
   const summaries = [];
   for (const [rootId, replies] of repliesByRoot.entries()) {
-    replies.sort((a, b) => b.created_at - a.created_at || b.id.localeCompare(a.id));
+    replies.sort(compareEventsDesc);
     const latest = replies[0];
     if (!latest) continue;
     const rootEvent = byId.get(rootId);
@@ -1036,13 +1051,14 @@ function materializeChannelThreads(rawMessages, editEvents, deleteEvents, sessio
       latestAuthorName: latestAuthor,
       latestPreview: summarizeMessage(latestContent, 88),
       replyCount: replies.length,
-      lastActivityAt: latest.created_at
+      lastActivityAt: latest.created_at,
+      lastActivityMs: eventMs(latest)
     });
   }
   summaries.sort(
-    (a, b) => b.lastActivityAt - a.lastActivityAt || b.threadId.localeCompare(a.threadId)
+    (a, b) => b.lastActivityMs - a.lastActivityMs || compareIds(b.threadId, a.threadId)
   );
-  return summaries;
+  return summaries.map(({ lastActivityMs: _ms, ...summary }) => summary);
 }
 async function loadChannelThreads(session, channelId, options) {
   const signal = options?.signal;
@@ -2595,9 +2611,29 @@ function apply(ctx) {
     allowInEditable: true,
     run: () => openAnnotator({ initialMode: "threads" })
   });
+  function AnnotateIcon() {
+    return h(
+      "svg",
+      {
+        width: 16,
+        height: 16,
+        viewBox: "0 0 24 24",
+        fill: "none",
+        stroke: "currentColor",
+        strokeWidth: 2,
+        strokeLinecap: "round",
+        strokeLinejoin: "round",
+        "aria-hidden": "true"
+      },
+      h("path", { d: "M4 20h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4" }),
+      h("path", { d: "M13.5 6.5l4 4" })
+    );
+  }
   ctx.conversation.registerMessageAction?.({
     id: "annotate-message-action",
     title: "Annotate message",
+    icon: AnnotateIcon,
+    placement: "toolbar",
     group: "primary",
     order: 55,
     matches: (message) => Boolean((message.sourceContent ?? message.content)?.trim()),

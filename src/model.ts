@@ -30,6 +30,8 @@ export type AnnotatableMessage = Readonly<{
   authorName: string;
   isAgent: boolean;
   createdAt: number;
+  /** Effective send timestamp in ms (createdAt * 1000 + valid `ms` tag offset). */
+  createdAtMs?: number;
   content: string;
 }>;
 

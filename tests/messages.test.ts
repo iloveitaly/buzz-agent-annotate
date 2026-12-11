@@ -152,6 +152,55 @@ describe("materializeMessages", () => {
     expect(threads[1]?.rootPreview).toBe("Audit my Alexa account");
     expect(threads[1]?.latestPreview).toBe("Latest reply in thread");
   });
+
+  it("orders same-second messages by ms tag then code-unit event ID (matching Buzz 1.0.15)", () => {
+    const session = makeSession();
+    const idEarly = `aa${"0".repeat(62)}`;
+    const idMid = `ab${"0".repeat(62)}`;
+    const idLateMs = `00${"0".repeat(62)}`;
+    const sameSecond: RelayEvent[] = [
+      {
+        id: idEarly,
+        pubkey: AGENT,
+        kind: 9,
+        created_at: 500,
+        content: "First in second (aa, ms=0)",
+        tags: [
+          ["h", "chan-1"],
+          ["e", ROOT, "", "root"],
+        ],
+      },
+      {
+        id: idMid,
+        pubkey: AGENT,
+        kind: 9,
+        created_at: 500,
+        content: "Second in second (ab > aa, ms=0)",
+        tags: [
+          ["h", "chan-1"],
+          ["e", ROOT, "", "root"],
+        ],
+      },
+      {
+        id: idLateMs,
+        pubkey: AGENT,
+        kind: 9,
+        created_at: 500,
+        content: "Third in second (ms=250)",
+        tags: [
+          ["h", "chan-1"],
+          ["e", ROOT, "", "root"],
+          ["ms", "250"],
+        ],
+      },
+    ];
+
+    const list = materializeMessages(sameSecond, [], [], session, {
+      channelId: "chan-1",
+      threadId: ROOT,
+    });
+    expect(list.map((m) => m.id)).toEqual([idLateMs, idMid, idEarly]);
+  });
 });
 
 describe("sendConsolidatedReply and mention resolution", () => {

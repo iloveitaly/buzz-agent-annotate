@@ -40,9 +40,26 @@ export type SwitchableTarget =
     }>;
 
 const HEX_64 = /^[0-9a-f]{64}$/;
+const SUB_SECOND = /^(0|[1-9]\d{0,2})$/;
 const MESSAGE_KINDS = [9, 40002];
 const EDIT_KIND = 40003;
 const DELETE_KIND = 5;
+
+/** Buzz 1.0.15 sub-second send order: `ms` is a canonical 0-999 offset within created_at. */
+export function eventMs(event: Pick<RelayEvent, "created_at" | "tags">): number {
+  const value = event.tags.find((tag) => tag[0] === "ms")?.[1];
+  const offset = value && SUB_SECOND.test(value) ? Number(value) : 0;
+  return event.created_at * 1000 + offset;
+}
+
+/** Code-unit order for lowercase hex event IDs, matching Buzz 1.0.15 (#5040). */
+export function compareIds(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function compareEventsDesc(a: RelayEvent, b: RelayEvent): number {
+  return eventMs(b) - eventMs(a) || compareIds(b.id, a.id);
+}
 
 function tagValue(event: RelayEvent, name: string): string | undefined {
   return event.tags.find((tag) => tag[0] === name)?.[1];
@@ -92,7 +109,7 @@ export function materializeMessages(
     const originalId = tagValue(edit, "e");
     if (!originalId) continue;
     const prev = latestEdit.get(originalId);
-    if (!prev || edit.created_at >= prev.created_at) {
+    if (!prev || compareEventsDesc(edit, prev) < 0) {
       latestEdit.set(originalId, edit);
     }
   }
@@ -133,12 +150,17 @@ export function materializeMessages(
       authorName: name,
       isAgent,
       createdAt: event.created_at,
+      createdAtMs: eventMs(event),
       content,
     });
   }
 
-  // Newest first (index 0 = last message in the thread or channel).
-  filtered.sort((a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id));
+  // Newest first (index 0 = last message in the thread or channel), matching Buzz's ms + code-unit order.
+  filtered.sort(
+    (a, b) =>
+      (b.createdAtMs ?? b.createdAt * 1000) - (a.createdAtMs ?? a.createdAt * 1000) ||
+      compareIds(b.id, a.id),
+  );
   return filtered;
 }
 
@@ -213,7 +235,7 @@ export function materializeChannelThreads(
     const originalId = tagValue(edit, "e");
     if (!originalId) continue;
     const prev = latestEdit.get(originalId);
-    if (!prev || edit.created_at >= prev.created_at) {
+    if (!prev || compareEventsDesc(edit, prev) < 0) {
       latestEdit.set(originalId, edit);
     }
   }
@@ -240,9 +262,9 @@ export function materializeChannelThreads(
     repliesByRoot.set(root, list);
   }
 
-  const summaries: ThreadSummary[] = [];
+  const summaries: Array<ThreadSummary & { lastActivityMs: number }> = [];
   for (const [rootId, replies] of repliesByRoot.entries()) {
-    replies.sort((a, b) => b.created_at - a.created_at || b.id.localeCompare(a.id));
+    replies.sort(compareEventsDesc);
     const latest = replies[0];
     if (!latest) continue;
     const rootEvent = byId.get(rootId);
@@ -264,13 +286,14 @@ export function materializeChannelThreads(
       latestPreview: summarizeMessage(latestContent, 88),
       replyCount: replies.length,
       lastActivityAt: latest.created_at,
+      lastActivityMs: eventMs(latest),
     });
   }
 
   summaries.sort(
-    (a, b) => b.lastActivityAt - a.lastActivityAt || b.threadId.localeCompare(a.threadId),
+    (a, b) => b.lastActivityMs - a.lastActivityMs || compareIds(b.threadId, a.threadId),
   );
-  return summaries;
+  return summaries.map(({ lastActivityMs: _ms, ...summary }) => summary);
 }
 
 export async function loadChannelThreads(
