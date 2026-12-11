@@ -2334,7 +2334,7 @@ function createAnnotateQuickView(ctx, bridge, consumeRequest) {
                   {
                     type: "button",
                     className: "ba-note-remove",
-                    ariaLabel: "Remove annotation",
+                    "aria-label": "Remove annotation",
                     title: "Remove annotation (d)",
                     onMouseDown: keepFocus,
                     onClick: (e) => {
@@ -2375,7 +2375,7 @@ function createAnnotateQuickView(ctx, bridge, consumeRequest) {
           {
             type: "button",
             className: "ba-note-remove",
-            ariaLabel: "Clear general comment",
+            "aria-label": "Clear general comment",
             onMouseDown: keepFocus,
             onClick: (e) => {
               e.stopPropagation();
