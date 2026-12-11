@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck, build, and test
+        run: pnpm check
+
+      - name: Verify committed plugin.js is up to date
+        run: git diff --exit-code plugin.js
+
+      - name: Verify Buzz static audit hygiene
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const code = fs.readFileSync("plugin.js", "utf8");
+            if (Buffer.byteLength(code, "utf8") > 3 * 1024 * 1024) throw new Error("plugin.js exceeds 3 MiB");
+            if (/^\s*import\s+/m.test(code)) throw new Error("plugin.js contains runtime import");
+            if (/\beval\s*\(|new\s+Function\s*\(/.test(code)) throw new Error("plugin.js contains dynamic code");
+            if (/https:\/\//.test(code)) throw new Error("plugin.js contains undeclared https:// literal");
+          '

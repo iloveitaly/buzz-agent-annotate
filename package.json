@@ -1,8 +1,14 @@
 {
   "name": "buzz-iloveitaly-annotate",
   "version": "0.1.0",
+  "description": "Keyboard-first line-by-line annotation plugin for Buzz Desktop channels, Solo chats, DMs, and threads.",
+  "license": "MIT",
   "private": true,
   "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/iloveitaly/buzz-iloveitaly-annotate.git"
+  },
   "scripts": {
     "build": "node scripts/build.mjs",
     "typecheck": "tsc --noEmit",

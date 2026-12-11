@@ -1,6 +1,23 @@
 # Buzz Annotate (`com.iloveitaly.annotate`)
 
-Keyboard-first line-by-line annotation plugin for Buzz Desktop (`>= 1.0.14`), inspired by [rex-annotation](https://github.com/iloveitaly/rex-annotation). Works in **channels, Solo chats, DMs, and threads** (both inline thread sheets and side-pane thread tabs).
+Keyboard-first line-by-line annotation plugin for [Buzz Desktop](https://github.com/block/buzz-app) (`>= 1.0.14`), inspired by [rex-annotation](https://github.com/iloveitaly/rex-annotation).
+
+Annotate long AI agent replies in **channels, Solo chats, DMs, and threads** (both inline thread sheets and side-pane thread tabs) without manually typing line numbers or sending multiple fragmented replies. Mark lines `Yes` / `No`, attach inline notes and a general comment, and insert or send everything as one consolidated Markdown reply.
+
+## Install in Buzz Desktop
+
+### From GitHub
+1. Open **Settings → Plugins → Manage plugins → Add** (Git tab).
+2. Enter:
+   - **Git or GitHub repository**: `https://github.com/iloveitaly/buzz-iloveitaly-annotate.git`
+   - **Branch or tag**: `main`
+3. Click **Find**, review access (none requested), leave **Enable plugin** checked, and click **Install plugin**.
+
+Or open this deep link directly in Buzz Desktop:
+
+```text
+buzz://plugin-install?repository=https%3A%2F%2Fgithub.com%2Filoveitaly%2Fbuzz-iloveitaly-annotate.git&ref=main
+```
 
 ## Open the annotator
 
@@ -26,23 +43,32 @@ Keyboard-first line-by-line annotation plugin for Buzz Desktop (`>= 1.0.14`), in
 | Annotate | `n` / `N` (or `Tab` / `Shift+Tab`) | Jump to next / previous annotated line |
 | Annotate | `y` | Copy consolidated Markdown to clipboard |
 | Annotate | **`t`** | Open **Thread & conversation picker** (`/` filters, `j`/`k` move, `Enter` switches) |
-| Annotate | `r` | Open **Reply picker** to switch to or annotate earlier messages in this thread |
+| Annotate | `r` | Open **Reply picker** (`/` filters, `j`/`k` move, `Enter` switches) |
 | Annotate | `p` | Preview exact consolidated Markdown |
 | Annotate / Preview | **`Shift+Enter`** | **Insert** into the live channel/thread composer draft (without sending) |
 | Annotate / Preview | **`⌘Enter`** (`Ctrl+Enter`) | **Send** consolidated reply immediately to the thread/channel |
 | Annotate | `Esc` / `q` | Close (confirms before discarding unsaved notes) |
 | Inline editor | `Enter` / `Shift+Enter` | Save comment / insert newline (`Ctrl+Y`/`Ctrl+N` for Yes/No, `Esc` cancels) |
 
-## Install in Buzz Desktop (from this folder)
+## Permissions & privacy
 
-1. Open **Settings → Plugins → Manage plugins → Add → Browse** (under *Add from folder*).
-2. Pick `/Users/mike/Projects/agents/buzz-iloveitaly-annotate`.
-3. Enable **Annotate** and click **Install plugin**.
+- **Host permissions**: none (`manifest.json` declares no `host` processes, commands, files, network origins, MCP servers, or agent hooks).
+- **Services used**: Buzz's built-in `react`, `relay`, `conversation`, `shortcuts`, `pages`, plus optional `conversationFocus` and `host` clipboard fallback.
+- **Storage**: annotations stay in memory only until you copy, insert into a composer draft, or send a reply.
 
 ## Development
 
 ```sh
+git clone https://github.com/iloveitaly/buzz-iloveitaly-annotate.git
+cd buzz-iloveitaly-annotate
+pnpm install
 pnpm check   # typecheck + build plugin.js + run vitest suite
-pnpm build   # rebuild single-file plugin.js
-pnpm test    # run unit & built-plugin smoke tests
 ```
+
+To test a local checkout in Buzz Desktop:
+1. Open **Settings → Plugins → Manage plugins → Add → Browse** (under *Add from folder*) and choose your clone directory.
+2. After edits, run `pnpm check && buzzodz plugin reload com.iloveitaly.annotate`.
+
+## License
+
+[MIT](LICENSE)
