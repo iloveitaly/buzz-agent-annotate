@@ -1,4 +1,4 @@
-# Buzz Annotate (`com.iloveitaly.annotate`)
+# Buzz Agent Annotate (`com.iloveitaly.annotate`)
 
 Keyboard-first line-by-line annotation plugin for [Buzz Desktop](https://github.com/block/buzz-app) (`>= 1.0.14`), inspired by [rex-annotation](https://github.com/iloveitaly/rex-annotation).
 
@@ -9,14 +9,14 @@ Annotate long AI agent replies in **channels, Solo chats, DMs, and threads** (bo
 ### From GitHub
 1. Open **Settings → Plugins → Manage plugins → Add** (Git tab).
 2. Enter:
-   - **Git or GitHub repository**: `https://github.com/iloveitaly/buzz-iloveitaly-annotate.git`
+   - **Git or GitHub repository**: `https://github.com/iloveitaly/buzz-agent-annotate.git`
    - **Branch or tag**: `main`
 3. Click **Find**, review access (none requested), leave **Enable plugin** checked, and click **Install plugin**.
 
 Or open this deep link directly in Buzz Desktop:
 
 ```text
-buzz://plugin-install?repository=https%3A%2F%2Fgithub.com%2Filoveitaly%2Fbuzz-iloveitaly-annotate.git&ref=main
+buzz://plugin-install?repository=https%3A%2F%2Fgithub.com%2Filoveitaly%2Fbuzz-agent-annotate.git&ref=main
 ```
 
 ## Open the annotator
@@ -59,8 +59,8 @@ buzz://plugin-install?repository=https%3A%2F%2Fgithub.com%2Filoveitaly%2Fbuzz-il
 ## Development
 
 ```sh
-git clone https://github.com/iloveitaly/buzz-iloveitaly-annotate.git
-cd buzz-iloveitaly-annotate
+git clone https://github.com/iloveitaly/buzz-agent-annotate.git
+cd buzz-agent-annotate
 pnpm install
 pnpm check   # typecheck + build plugin.js + run vitest suite
 ```

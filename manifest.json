@@ -1,6 +1,6 @@
 {
   "id": "com.iloveitaly.annotate",
-  "name": "Annotate",
+  "name": "Agent Annotate",
   "apiVersion": 1,
   "description": "Keyboard-first line-by-line annotation for Buzz channels, Solo chats, and threads.",
   "discovery": {
