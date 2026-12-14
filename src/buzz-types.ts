@@ -28,6 +28,7 @@ export type RelayProfile = Readonly<{
   name?: string;
   displayName?: string;
   isAgent?: boolean;
+  owner?: string;
 }>;
 
 export type RelayChannelSummary = Readonly<{
@@ -145,7 +146,16 @@ export type MessageActionComponentProps = Readonly<{
   close(): void;
 }>;
 
+export type SummaryAccessoryProps = Readonly<{
+  scope?: string;
+  channelId: string;
+  threadRootId?: string;
+  message?: ChannelMessageLike;
+  messageLayout?: "timeline" | "thread" | "continuation";
+}>;
+
 export type ConversationService = Readonly<{
+  readonly summaryAccessories?: true;
   registerTool(tool: Readonly<{
     id: string;
     title: string;
@@ -161,6 +171,13 @@ export type ConversationService = Readonly<{
     order?: number;
     matches(message: ChannelMessageLike, session: RelaySession): boolean;
     component: (props: MessageActionComponentProps) => unknown;
+  }>): void;
+  registerAccessory?(accessory: Readonly<{
+    id: string;
+    title: string;
+    placement?: "composer" | "message" | "response" | "summary";
+    order?: number;
+    component: (props: SummaryAccessoryProps) => unknown;
   }>): void;
 }>;
 
@@ -197,6 +214,26 @@ export type PagesService = Readonly<{
   openQuickView?(id: string): void;
 }>;
 
+export type PluginToastOptions = Readonly<{
+  message: string;
+  tone?: "info" | "success" | "error";
+  action?: Readonly<{ label: string; onClick: () => void }>;
+  duration?: number;
+}>;
+
+export type PluginUiService = Readonly<{
+  Button?: (props: Readonly<{
+    children?: unknown;
+    variant?: "prominent" | "subtle" | "ghost" | "destructive" | "outline-subtle";
+    size?: "xs" | "sm" | "md";
+    shape?: "capsule" | "control";
+    onClick?: (event: MouseEvent) => void;
+    title?: string;
+    "aria-label"?: string;
+  }>) => unknown;
+  toast?: (options: PluginToastOptions) => (() => void) | undefined;
+}>;
+
 export type HostService = Readonly<{
   writeClipboardText?(text: string): Promise<void>;
 }>;
@@ -214,6 +251,7 @@ export type BuzzContext = Readonly<{
     get(name: "conversationFocus"): ConversationFocusService | undefined;
     get(name: "navigation"): NavigationService | undefined;
     get(name: "host"): HostService | undefined;
+    get(name: "ui"): PluginUiService | undefined;
     get(name: string): unknown;
   }>;
 }>;

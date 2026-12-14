@@ -901,6 +901,28 @@ function resolveAuthorName(session, pubkey) {
   const name = profile?.displayName?.trim() || profile?.name?.trim() || `${pubkey.slice(0, 8)}\u2026`;
   return { name, isAgent: Boolean(profile?.isAgent) };
 }
+function relayedFromTag(event) {
+  const matches = event.tags.filter((tag) => tag[0] === "relayed-from");
+  if (matches.length !== 1) return void 0;
+  const candidate = matches[0]?.[1];
+  return candidate && HEX_64.test(candidate) ? candidate : void 0;
+}
+function resolveEffectiveAuthor(event, edit, session) {
+  const active = edit ?? event;
+  const claimed = relayedFromTag(active) ?? (edit ? relayedFromTag(event) : void 0);
+  if (claimed && claimed !== active.pubkey) {
+    const profile = session.profiles?.snapshot()?.get(claimed);
+    const ownerMatches = !profile?.owner || profile.owner === active.pubkey;
+    if (profile?.isAgent && ownerMatches) {
+      return {
+        pubkey: claimed,
+        ...resolveAuthorName(session, claimed),
+        isAgent: true
+      };
+    }
+  }
+  return { pubkey: event.pubkey, ...resolveAuthorName(session, event.pubkey) };
+}
 function materializeMessages(rawMessages, editEvents, deleteEvents, session, target) {
   const deletedIds = /* @__PURE__ */ new Set();
   for (const del of deleteEvents) {
@@ -940,14 +962,14 @@ function materializeMessages(rawMessages, editEvents, deleteEvents, session, tar
     const edit = latestEdit.get(event.id);
     const content = (edit ? edit.content : event.content).trim();
     if (!content) continue;
-    const { name, isAgent } = resolveAuthorName(session, event.pubkey);
+    const author = resolveEffectiveAuthor(event, edit, session);
     filtered.push({
       id: event.id,
       channelId: target.channelId,
       ...target.threadId ? { threadRootId: target.threadId } : {},
-      authorId: event.pubkey,
-      authorName: name,
-      isAgent,
+      authorId: author.pubkey,
+      authorName: author.name,
+      isAgent: author.isAgent,
       createdAt: event.created_at,
       createdAtMs: eventMs(event),
       content
@@ -1040,8 +1062,12 @@ function materializeChannelThreads(rawMessages, editEvents, deleteEvents, sessio
     if (!latest) continue;
     const rootEvent = byId.get(rootId);
     const rootContent = rootEvent ? contentOf(rootEvent) : "";
-    const rootAuthor = rootEvent ? resolveAuthorName(session, rootEvent.pubkey).name : "Thread";
-    const latestAuthor = resolveAuthorName(session, latest.pubkey).name;
+    const rootAuthor = rootEvent ? resolveEffectiveAuthor(rootEvent, latestEdit.get(rootEvent.id), session).name : "Thread";
+    const latestAuthor = resolveEffectiveAuthor(
+      latest,
+      latestEdit.get(latest.id),
+      session
+    ).name;
     const latestContent = contentOf(latest);
     summaries.push({
       channelId,
@@ -1545,15 +1571,26 @@ function createAnnotateQuickView(ctx, bridge, consumeRequest) {
       }));
       setStatus(null);
     };
+    const noteLabel = (count) => `${count} ${count === 1 ? "annotation" : "annotations"}`;
+    const showToast = (options) => {
+      try {
+        ctx.reflect.get("ui")?.toast?.(options);
+      } catch {
+      }
+    };
     const handleCopy = async () => {
       if (!payload) {
         setStatus({ tone: "warn", text: "Add at least one annotation or general comment first." });
         return;
       }
       const ok = await writeClipboard(ctx.reflect.get("host"), payload);
-      setStatus(
-        ok ? { tone: "info", text: "Copied formatted annotations to clipboard." } : { tone: "error", text: "Could not access clipboard." }
-      );
+      if (ok) {
+        const message = `Copied ${noteLabel(activeTargetNotes)} to clipboard.`;
+        setStatus({ tone: "info", text: message });
+        showToast({ message, tone: "success" });
+      } else {
+        setStatus({ tone: "error", text: "Could not access clipboard." });
+      }
     };
     const handleInsert = async () => {
       if (!payload) {
@@ -1569,13 +1606,19 @@ function createAnnotateQuickView(ctx, bridge, consumeRequest) {
           ctx.reflect.get("host")
         );
         if (result.ok && result.mode === "composer") {
+          showToast({
+            message: `Inserted ${noteLabel(activeTargetNotes)} into ${result.destination === "thread" ? "thread" : "channel"} composer.`,
+            tone: "success"
+          });
           close();
           return;
         }
         if (result.ok && result.mode === "clipboard") {
-          setStatus({
-            tone: "info",
-            text: "That thread's composer isn't open \u2014 copied annotations to clipboard (or press \u2318\u21B5 to send directly to it)."
+          const message = "That thread's composer isn't open \u2014 copied annotations to clipboard (or press \u2318\u21B5 to send directly to it).";
+          setStatus({ tone: "info", text: message });
+          showToast({
+            message: `Copied ${noteLabel(activeTargetNotes)} to clipboard (thread composer not open).`,
+            tone: "info"
           });
           return;
         }
@@ -1605,6 +1648,10 @@ function createAnnotateQuickView(ctx, bridge, consumeRequest) {
           connection.session.viewer
         );
         await sendConsolidatedReply(connection.session, target, payload, mentions);
+        showToast({
+          message: `Sent ${noteLabel(activeTargetNotes)} to ${target.threadId ? "thread" : "channel"}.`,
+          tone: "success"
+        });
         close();
       } catch (err) {
         setStatus({
@@ -2665,6 +2712,51 @@ function apply(ctx) {
       return null;
     }
   });
+  if (ctx.conversation.summaryAccessories === true && typeof ctx.conversation.registerAccessory === "function") {
+    ctx.conversation.registerAccessory({
+      id: "annotate-thread-summary",
+      title: "Annotate thread",
+      placement: "summary",
+      order: 60,
+      component: function AnnotateSummaryChip({ scope, channelId, message }) {
+        if (!message || message.threadRootId) return null;
+        const onClick = (event) => {
+          event.stopPropagation();
+          openAnnotator({
+            target: {
+              ...scope ? { scope } : {},
+              channelId: message.channelId || channelId,
+              threadId: message.id
+            }
+          });
+        };
+        const uiButton = ctx.reflect.get("ui")?.Button;
+        if (uiButton) {
+          return h(
+            uiButton,
+            {
+              size: "xs",
+              variant: "outline-subtle",
+              shape: "capsule",
+              title: "Annotate latest reply in this thread",
+              onClick
+            },
+            "Annotate"
+          );
+        }
+        return h(
+          "button",
+          {
+            type: "button",
+            className: "ba-btn",
+            title: "Annotate latest reply in this thread",
+            onClick
+          },
+          "Annotate"
+        );
+      }
+    });
+  }
 }
 export {
   apply,

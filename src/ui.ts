@@ -531,17 +531,33 @@ export function createAnnotateQuickView(
       setStatus(null);
     };
 
+    const noteLabel = (count: number) =>
+      `${count} ${count === 1 ? "annotation" : "annotations"}`;
+
+    const showToast = (options: Readonly<{
+      message: string;
+      tone?: "info" | "success" | "error";
+    }>) => {
+      try {
+        ctx.reflect.get("ui")?.toast?.(options);
+      } catch {
+        // Ignore toast errors on older or custom hosts.
+      }
+    };
+
     const handleCopy = async () => {
       if (!payload) {
         setStatus({ tone: "warn", text: "Add at least one annotation or general comment first." });
         return;
       }
       const ok = await writeClipboard(ctx.reflect.get("host"), payload);
-      setStatus(
-        ok
-          ? { tone: "info", text: "Copied formatted annotations to clipboard." }
-          : { tone: "error", text: "Could not access clipboard." },
-      );
+      if (ok) {
+        const message = `Copied ${noteLabel(activeTargetNotes)} to clipboard.`;
+        setStatus({ tone: "info", text: message });
+        showToast({ message, tone: "success" });
+      } else {
+        setStatus({ tone: "error", text: "Could not access clipboard." });
+      }
     };
 
     const handleInsert = async () => {
@@ -558,13 +574,20 @@ export function createAnnotateQuickView(
           ctx.reflect.get("host"),
         );
         if (result.ok && result.mode === "composer") {
+          showToast({
+            message: `Inserted ${noteLabel(activeTargetNotes)} into ${result.destination === "thread" ? "thread" : "channel"} composer.`,
+            tone: "success",
+          });
           close();
           return;
         }
         if (result.ok && result.mode === "clipboard") {
-          setStatus({
+          const message =
+            "That thread's composer isn't open — copied annotations to clipboard (or press ⌘↵ to send directly to it).";
+          setStatus({ tone: "info", text: message });
+          showToast({
+            message: `Copied ${noteLabel(activeTargetNotes)} to clipboard (thread composer not open).`,
             tone: "info",
-            text: "That thread's composer isn't open — copied annotations to clipboard (or press ⌘↵ to send directly to it).",
           });
           return;
         }
@@ -595,6 +618,10 @@ export function createAnnotateQuickView(
           connection.session.viewer,
         );
         await sendConsolidatedReply(connection.session, target, payload, mentions);
+        showToast({
+          message: `Sent ${noteLabel(activeTargetNotes)} to ${target.threadId ? "thread" : "channel"}.`,
+          tone: "success",
+        });
         close();
       } catch (err) {
         setStatus({

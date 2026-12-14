@@ -86,6 +86,39 @@ function resolveAuthorName(session: RelaySession, pubkey: string): {
   return { name, isAgent: Boolean(profile?.isAgent) };
 }
 
+/**
+ * Buzz 1.0.17 owner-relayed provenance (#3612): if the active revision carries
+ * exactly one valid `["relayed-from", "<agent pubkey>"]` tag and the signer owns
+ * that agent, attribute the message to the agent instead of the relaying owner.
+ */
+function relayedFromTag(event: RelayEvent): string | undefined {
+  const matches = event.tags.filter((tag) => tag[0] === "relayed-from");
+  if (matches.length !== 1) return undefined;
+  const candidate = matches[0]?.[1];
+  return candidate && HEX_64.test(candidate) ? candidate : undefined;
+}
+
+export function resolveEffectiveAuthor(
+  event: RelayEvent,
+  edit: RelayEvent | undefined,
+  session: RelaySession,
+): Readonly<{ pubkey: string; name: string; isAgent: boolean }> {
+  const active = edit ?? event;
+  const claimed = relayedFromTag(active) ?? (edit ? relayedFromTag(event) : undefined);
+  if (claimed && claimed !== active.pubkey) {
+    const profile = session.profiles?.snapshot()?.get(claimed);
+    const ownerMatches = !profile?.owner || profile.owner === active.pubkey;
+    if (profile?.isAgent && ownerMatches) {
+      return {
+        pubkey: claimed,
+        ...resolveAuthorName(session, claimed),
+        isAgent: true,
+      };
+    }
+  }
+  return { pubkey: event.pubkey, ...resolveAuthorName(session, event.pubkey) };
+}
+
 /** Applies kind-5 deletions and kind-40003 edits to raw NIP-29 message events. */
 export function materializeMessages(
   rawMessages: readonly RelayEvent[],
@@ -141,14 +174,14 @@ export function materializeMessages(
     const content = (edit ? edit.content : event.content).trim();
     if (!content) continue;
 
-    const { name, isAgent } = resolveAuthorName(session, event.pubkey);
+    const author = resolveEffectiveAuthor(event, edit, session);
     filtered.push({
       id: event.id,
       channelId: target.channelId,
       ...(target.threadId ? { threadRootId: target.threadId } : {}),
-      authorId: event.pubkey,
-      authorName: name,
-      isAgent,
+      authorId: author.pubkey,
+      authorName: author.name,
+      isAgent: author.isAgent,
       createdAt: event.created_at,
       createdAtMs: eventMs(event),
       content,
@@ -270,9 +303,13 @@ export function materializeChannelThreads(
     const rootEvent = byId.get(rootId);
     const rootContent = rootEvent ? contentOf(rootEvent) : "";
     const rootAuthor = rootEvent
-      ? resolveAuthorName(session, rootEvent.pubkey).name
+      ? resolveEffectiveAuthor(rootEvent, latestEdit.get(rootEvent.id), session).name
       : "Thread";
-    const latestAuthor = resolveAuthorName(session, latest.pubkey).name;
+    const latestAuthor = resolveEffectiveAuthor(
+      latest,
+      latestEdit.get(latest.id),
+      session,
+    ).name;
     const latestContent = contentOf(latest);
 
     summaries.push({

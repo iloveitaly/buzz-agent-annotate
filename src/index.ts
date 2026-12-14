@@ -198,4 +198,54 @@ export function apply(ctx: BuzzContext): void {
       return null;
     },
   });
+
+  // Buzz 1.0.17+: show a compact "Annotate" capsule chip inline beside thread reply summaries.
+  if (
+    ctx.conversation.summaryAccessories === true &&
+    typeof ctx.conversation.registerAccessory === "function"
+  ) {
+    ctx.conversation.registerAccessory({
+      id: "annotate-thread-summary",
+      title: "Annotate thread",
+      placement: "summary",
+      order: 60,
+      component: function AnnotateSummaryChip({ scope, channelId, message }) {
+        if (!message || message.threadRootId) return null;
+        const onClick = (event: MouseEvent) => {
+          event.stopPropagation();
+          openAnnotator({
+            target: {
+              ...(scope ? { scope } : {}),
+              channelId: message.channelId || channelId,
+              threadId: message.id,
+            },
+          });
+        };
+        const uiButton = ctx.reflect.get("ui")?.Button;
+        if (uiButton) {
+          return h(
+            uiButton,
+            {
+              size: "xs",
+              variant: "outline-subtle",
+              shape: "capsule",
+              title: "Annotate latest reply in this thread",
+              onClick,
+            },
+            "Annotate",
+          );
+        }
+        return h(
+          "button",
+          {
+            type: "button",
+            className: "ba-btn",
+            title: "Annotate latest reply in this thread",
+            onClick,
+          },
+          "Annotate",
+        );
+      },
+    });
+  }
 }

@@ -19,11 +19,12 @@ describe("built plugin.js contract", () => {
 
     const registerTool = vi.fn();
     const registerMessageAction = vi.fn();
+    const registerAccessory = vi.fn();
     const registerShortcut = vi.fn();
     const registerQuickView = vi.fn();
     const openQuickView = vi.fn();
 
-    const ctx: BuzzContext = {
+    const makeCtx = (summaryAccessories?: true): BuzzContext => ({
       react: {
         createElement: vi.fn(),
         Fragment: Symbol("Fragment"),
@@ -34,18 +35,34 @@ describe("built plugin.js contract", () => {
         useCallback: vi.fn(),
       },
       relay: { snapshot: () => ({ status: "disconnected" }) },
-      conversation: { registerTool, registerMessageAction },
+      conversation: {
+        ...(summaryAccessories ? { summaryAccessories } : {}),
+        registerTool,
+        registerMessageAction,
+        registerAccessory,
+      },
       shortcuts: { register: registerShortcut },
       pages: { registerQuickView, openQuickView },
       effect: vi.fn(),
       reflect: {
         get: vi.fn(() => undefined) as BuzzContext["reflect"]["get"],
       },
-    };
+    });
 
-    mod.apply(ctx);
+    // Older hosts without summaryAccessories skip summary accessory registration.
+    mod.apply(makeCtx());
+    expect(registerAccessory).not.toHaveBeenCalled();
 
-    expect(registerTool).toHaveBeenCalledTimes(1);
+    // Buzz 1.0.17+ hosts with summaryAccessories register the reply-summary Annotate chip.
+    mod.apply(makeCtx(true));
+    expect(registerAccessory).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: "annotate-thread-summary",
+        placement: "summary",
+      }),
+    );
+
+    expect(registerTool).toHaveBeenCalled();
     expect(registerMessageAction).toHaveBeenCalledWith(
       expect.objectContaining({
         id: "annotate-message-action",

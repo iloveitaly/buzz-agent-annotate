@@ -190,6 +190,7 @@ async function mountAnnotator(request?: OpenRequest) {
     getElement: () => marker,
   });
 
+  const toast = vi.fn();
   const ctx: BuzzContext = {
     react: React as unknown as ReactLike,
     relay: { snapshot: () => ({ status: "ready", session }) },
@@ -198,7 +199,9 @@ async function mountAnnotator(request?: OpenRequest) {
     pages: { registerQuickView: vi.fn(), openQuickView: vi.fn() },
     effect: vi.fn(),
     reflect: {
-      get: vi.fn(() => undefined) as BuzzContext["reflect"]["get"],
+      get: vi.fn((name: string) =>
+        name === "ui" ? { toast } : undefined,
+      ) as BuzzContext["reflect"]["get"],
     },
   };
 
@@ -220,12 +223,12 @@ async function mountAnnotator(request?: OpenRequest) {
     await Promise.resolve();
   });
 
-  return { close, send, reply, insertText, focus, bridge };
+  return { close, send, reply, insertText, focus, bridge, toast };
 }
 
 describe("AnnotateQuickView keyboard workflows", () => {
   it("navigates lines, marks Ctrl+Y/Ctrl+N, edits inline & general comments, and inserts into composer", async () => {
-    const { close, insertText } = await mountAnnotator();
+    const { close, insertText, toast } = await mountAnnotator();
 
     // Lands on latest reply of Thread A, first line ("## Account Audit").
     expect(container.textContent).toContain("Check Morning volume");
@@ -294,6 +297,12 @@ describe("AnnotateQuickView keyboard workflows", () => {
       "> 3. Clear 585 stale reminders\n\nFeedback: Archive anything before 2024",
     );
     expect(inserted.endsWith("\n\nGo ahead on the Yes items.")).toBe(true);
+    expect(toast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tone: "success",
+        message: "Inserted 4 annotations into thread composer.",
+      }),
+    );
     expect(close).toHaveBeenCalledTimes(1);
   });
 
@@ -336,7 +345,7 @@ describe("AnnotateQuickView keyboard workflows", () => {
   });
 
   it("switches threads with t + / filter, shows note badges, and sends directly to the chosen thread", async () => {
-    const { reply, close } = await mountAnnotator();
+    const { reply, close, toast } = await mountAnnotator();
 
     // Annotate a line on Thread A first.
     await act(async () => {
@@ -387,6 +396,12 @@ describe("AnnotateQuickView keyboard workflows", () => {
       THREAD_B,
       "> 1. Run database migration\n\nFeedback: Yes",
       [AGENT],
+    );
+    expect(toast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tone: "success",
+        message: "Sent 1 annotation to thread.",
+      }),
     );
     expect(close).toHaveBeenCalledTimes(1);
   });

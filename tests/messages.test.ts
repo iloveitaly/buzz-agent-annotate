@@ -201,6 +201,85 @@ describe("materializeMessages", () => {
     });
     expect(list.map((m) => m.id)).toEqual([idLateMs, idMid, idEarly]);
   });
+
+  it("attributes owner-relayed messages to the owned agent via relayed-from (#3612)", () => {
+    const OTHER_HUMAN = "c".repeat(64);
+    const RELAYED_ID = "7".repeat(64);
+    const SPOOFED_ID = "8".repeat(64);
+    const DUP_ID = "9".repeat(64);
+    const session: RelaySession = {
+      viewer: HUMAN,
+      read: vi.fn(async () => []),
+      profiles: {
+        snapshot: () =>
+          new Map([
+            [AGENT, { pubkey: AGENT, displayName: "Personal", isAgent: true, owner: HUMAN }],
+            [HUMAN, { pubkey: HUMAN, displayName: "Mike", isAgent: false }],
+            [OTHER_HUMAN, { pubkey: OTHER_HUMAN, displayName: "Alex", isAgent: false }],
+          ]),
+      },
+      messages: { send: vi.fn(() => "s"), reply: vi.fn(() => "r") },
+    };
+
+    const relayedEvents: RelayEvent[] = [
+      {
+        id: RELAYED_ID,
+        pubkey: HUMAN,
+        kind: 9,
+        created_at: 600,
+        content: "Agent audit relayed by owner",
+        tags: [
+          ["h", "chan-1"],
+          ["e", ROOT, "", "root"],
+          ["relayed-from", AGENT],
+        ],
+      },
+      {
+        id: SPOOFED_ID,
+        pubkey: OTHER_HUMAN,
+        kind: 9,
+        created_at: 590,
+        content: "Non-owner claiming relayed-from",
+        tags: [
+          ["h", "chan-1"],
+          ["e", ROOT, "", "root"],
+          ["relayed-from", AGENT],
+        ],
+      },
+      {
+        id: DUP_ID,
+        pubkey: HUMAN,
+        kind: 9,
+        created_at: 580,
+        content: "Duplicate relayed-from ignored",
+        tags: [
+          ["h", "chan-1"],
+          ["e", ROOT, "", "root"],
+          ["relayed-from", AGENT],
+          ["relayed-from", AGENT],
+        ],
+      },
+    ];
+
+    const list = materializeMessages(relayedEvents, [], [], session, {
+      channelId: "chan-1",
+      threadId: ROOT,
+    });
+
+    expect(list[0]?.id).toBe(RELAYED_ID);
+    expect(list[0]?.authorId).toBe(AGENT);
+    expect(list[0]?.authorName).toBe("Personal");
+    expect(list[0]?.isAgent).toBe(true);
+
+    // Non-owner spoof and duplicate tags stay attributed to their signers.
+    expect(list[1]?.id).toBe(SPOOFED_ID);
+    expect(list[1]?.authorId).toBe(OTHER_HUMAN);
+    expect(list[1]?.isAgent).toBe(false);
+
+    expect(list[2]?.id).toBe(DUP_ID);
+    expect(list[2]?.authorId).toBe(HUMAN);
+    expect(list[2]?.isAgent).toBe(false);
+  });
 });
 
 describe("sendConsolidatedReply and mention resolution", () => {
