@@ -1,4 +1,4 @@
-// Minimal structural types for Buzz 1.0.14 plugin services (no runtime imports).
+// Minimal structural types for Buzz 1.0.14–1.0.21 plugin services (no runtime imports).
 
 export type ReactLike = {
   createElement: (
@@ -55,6 +55,10 @@ export type RelaySession = Readonly<{
       status?: string;
       channels: readonly RelayChannelSummary[];
     }>;
+    subscribeList?(
+      listener: () => void,
+      options?: Readonly<{ traffic?: boolean }>,
+    ): () => void;
   }>;
   messages: Readonly<{
     send(
@@ -68,6 +72,15 @@ export type RelaySession = Readonly<{
       content: string,
       mentions?: readonly string[],
     ): string | Promise<string>;
+    readonly threadTitleAttachments?: true;
+    setThreadTitle?(
+      message: Pick<ChannelMessageLike, "id">,
+      claimed: boolean,
+    ): Promise<string>;
+  }>;
+  outbox?: Readonly<{
+    readonly turnFolderFallback?: true;
+    sendWaiting?: (...args: readonly unknown[]) => string;
   }>;
 }>;
 
@@ -134,6 +147,11 @@ export type ChannelMessageLike = Readonly<{
   id: string;
   channelId: string;
   threadRootId?: string;
+  replyParentId?: string;
+  channelBroadcast?: true;
+  threadTitle?: true;
+  threadTitleFromEdit?: true;
+  modelUnavailable?: string;
   content: string;
   sourceContent?: string;
   authorId: string;
@@ -144,6 +162,7 @@ export type MessageActionComponentProps = Readonly<{
   message: ChannelMessageLike;
   session: RelaySession;
   close(): void;
+  openPopover?: (from: Element) => void;
 }>;
 
 export type SummaryAccessoryProps = Readonly<{
@@ -155,22 +174,32 @@ export type SummaryAccessoryProps = Readonly<{
 }>;
 
 export type ConversationService = Readonly<{
+  readonly messageOpenActions?: true;
+  readonly messageActionPopovers?: true;
   readonly summaryAccessories?: true;
+  readonly attachmentSizes?: true;
+  readonly sendTools?: true;
   registerTool(tool: Readonly<{
     id: string;
     title: string;
     order?: number;
+    placement?: "send";
     component: (props: ComposerToolProps) => unknown;
   }>): void;
   registerMessageAction?(action: Readonly<{
     id: string;
     title: string;
-    icon?: () => unknown;
+    icon?: (props?: Readonly<{ pressed?: boolean }>) => unknown;
     placement?: "menu" | "toolbar";
     group?: "primary" | "share" | "more";
     order?: number;
     matches(message: ChannelMessageLike, session: RelaySession): boolean;
+    pressed?: (message: ChannelMessageLike, session: RelaySession) => boolean;
     component: (props: MessageActionComponentProps) => unknown;
+    popover?: Readonly<{
+      title: string;
+      component: (props: MessageActionComponentProps) => unknown;
+    }>;
   }>): void;
   registerAccessory?(accessory: Readonly<{
     id: string;
@@ -189,6 +218,8 @@ export type ShortcutBinding = Readonly<{
   alt?: boolean;
 }>;
 
+export type KeymapScopeHandler = (event: KeyboardEvent) => boolean | void;
+
 export type ShortcutsService = Readonly<{
   register(shortcut: Readonly<{
     id: string;
@@ -199,6 +230,32 @@ export type ShortcutsService = Readonly<{
     when?(): boolean;
     run(): void | Promise<void>;
   }>): void;
+  /**
+   * Buzz 1.0.19+ capture-phase scope stack. Note: Buzz skips plugin scopes while
+   * any modal dialog (including QuickView) is open, so QuickView retains its own
+   * window capture listener.
+   */
+  pushScope?(handler: KeymapScopeHandler): () => void;
+}>;
+
+export type ActivePane = "main" | "side" | "sidebar" | "other";
+
+export type UiContextSnapshot = Readonly<{
+  modalOpen: boolean;
+  menuOpen: boolean;
+  suggestionOpen: boolean;
+  activePane: ActivePane;
+}>;
+
+export type UiContextService = Readonly<{
+  snapshot(): UiContextSnapshot;
+  subscribe(listener: () => void): () => void;
+}>;
+
+export type CommandsService = Readonly<{
+  run(id: string): boolean;
+  canRun(id: string): boolean;
+  ids(): readonly string[];
 }>;
 
 export type QuickViewProps = Readonly<{
@@ -222,6 +279,10 @@ export type PluginToastOptions = Readonly<{
 }>;
 
 export type PluginUiService = Readonly<{
+  Badge?: (props: Readonly<{
+    children?: unknown;
+    tone?: "neutral" | "success" | "warning" | "danger";
+  }>) => unknown;
   Button?: (props: Readonly<{
     children?: unknown;
     variant?: "prominent" | "subtle" | "ghost" | "destructive" | "outline-subtle";
@@ -252,6 +313,8 @@ export type BuzzContext = Readonly<{
     get(name: "navigation"): NavigationService | undefined;
     get(name: "host"): HostService | undefined;
     get(name: "ui"): PluginUiService | undefined;
+    get(name: "commands"): CommandsService | undefined;
+    get(name: "uiContext"): UiContextService | undefined;
     get(name: string): unknown;
   }>;
 }>;

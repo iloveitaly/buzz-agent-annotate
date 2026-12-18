@@ -10,7 +10,7 @@ function isVisible(element) {
 function composerContainer(element) {
   if (!element) return null;
   return element.closest(
-    "[data-composer], form, [role='dialog'], [data-panel-workspace], [data-main-workspace]"
+    "[data-composer], form, [role='dialog'], [data-panel-workspace], [data-main-workspace], [data-solo-focus-pane]"
   ) ?? element.parentElement;
 }
 async function writeClipboard(host, text) {
@@ -873,7 +873,7 @@ var HEX_64 = /^[0-9a-f]{64}$/;
 var SUB_SECOND = /^(0|[1-9]\d{0,2})$/;
 var MESSAGE_KINDS = [9, 40002];
 var EDIT_KIND = 40003;
-var DELETE_KIND = 5;
+var DELETE_KINDS = [5, 9005];
 function eventMs(event) {
   const value = event.tags.find((tag) => tag[0] === "ms")?.[1];
   const offset = value && SUB_SECOND.test(value) ? Number(value) : 0;
@@ -887,6 +887,9 @@ function compareEventsDesc(a, b) {
 }
 function tagValue(event, name) {
   return event.tags.find((tag) => tag[0] === name)?.[1];
+}
+function isChannelBroadcast(event) {
+  return event.tags.some((tag) => tag[0] === "broadcast" && tag[1] === "1");
 }
 function threadRootOf(event) {
   const eTags = event.tags.filter((tag) => tag[0] === "e" && HEX_64.test(tag[1] ?? ""));
@@ -923,29 +926,82 @@ function resolveEffectiveAuthor(event, edit, session) {
   }
   return { pubkey: event.pubkey, ...resolveAuthorName(session, event.pubkey) };
 }
-function materializeMessages(rawMessages, editEvents, deleteEvents, session, target) {
-  const deletedIds = /* @__PURE__ */ new Set();
+function effectiveAuthorPubkey(event, session) {
+  const claimed = relayedFromTag(event);
+  if (claimed && claimed !== event.pubkey) {
+    const profile = session.profiles?.snapshot()?.get(claimed);
+    const ownerMatches = !profile?.owner || profile.owner === event.pubkey;
+    if (profile?.isAgent && ownerMatches) return claimed;
+  }
+  return event.pubkey;
+}
+function ownerOfAgent(pubkey, session) {
+  const profile = session.profiles?.snapshot()?.get(pubkey);
+  return profile?.isAgent && profile.owner ? profile.owner : void 0;
+}
+function indexDeletions(deleteEvents) {
+  const byTarget = /* @__PURE__ */ new Map();
   for (const del of deleteEvents) {
-    if (del.kind !== DELETE_KIND) continue;
+    if (!DELETE_KINDS.includes(del.kind)) continue;
     for (const tag of del.tags) {
-      if (tag[0] === "e" && tag[1]) deletedIds.add(tag[1]);
+      if (tag[0] !== "e" || !tag[1]) continue;
+      const list = byTarget.get(tag[1]) ?? [];
+      list.push(del);
+      byTarget.set(tag[1], list);
     }
   }
-  const latestEdit = /* @__PURE__ */ new Map();
+  return byTarget;
+}
+function isEventDeleted(event, deletionsByTarget, session) {
+  const deletions = deletionsByTarget.get(event.id);
+  if (!deletions?.length) return false;
+  const isMessage = MESSAGE_KINDS.includes(event.kind);
+  const effectiveAuthor = isMessage ? effectiveAuthorPubkey(event, session) : event.pubkey;
+  const owner = isMessage ? ownerOfAgent(effectiveAuthor, session) : void 0;
+  return deletions.some(
+    (del) => del.pubkey === event.pubkey || isMessage && del.pubkey === effectiveAuthor || isMessage && Boolean(owner) && del.pubkey === owner || del.kind === 5 && isMessage && del.tags.some((t) => t[0] === "k" && t[1] === String(event.kind))
+  );
+}
+function canEditEvent(edit, event, channelId, session) {
+  if (edit.pubkey === event.pubkey) return true;
+  const effectiveAuthor = effectiveAuthorPubkey(event, session);
+  if (edit.pubkey === effectiveAuthor) return true;
+  const owner = ownerOfAgent(effectiveAuthor, session);
+  return Boolean(owner && edit.pubkey === owner && tagValue(edit, "h") === channelId);
+}
+function indexActiveEdits(editEvents, deletionsByTarget, session) {
+  const editsByTarget = /* @__PURE__ */ new Map();
   for (const edit of editEvents) {
     if (edit.kind !== EDIT_KIND) continue;
+    if (isEventDeleted(edit, deletionsByTarget, session)) continue;
     const originalId = tagValue(edit, "e");
     if (!originalId) continue;
-    const prev = latestEdit.get(originalId);
-    if (!prev || compareEventsDesc(edit, prev) < 0) {
-      latestEdit.set(originalId, edit);
+    const list = editsByTarget.get(originalId) ?? [];
+    list.push(edit);
+    editsByTarget.set(originalId, list);
+  }
+  return editsByTarget;
+}
+function latestAuthorizedEdit(event, editsByTarget, channelId, session) {
+  const candidates = editsByTarget.get(event.id);
+  if (!candidates?.length) return void 0;
+  let best;
+  for (const edit of candidates) {
+    if (!canEditEvent(edit, event, channelId, session)) continue;
+    if (!best || compareEventsDesc(edit, best) < 0) {
+      best = edit;
     }
   }
+  return best;
+}
+function materializeMessages(rawMessages, editEvents, deleteEvents, session, target) {
+  const deletionsByTarget = indexDeletions(deleteEvents);
+  const editsByTarget = indexActiveEdits(editEvents, deletionsByTarget, session);
   const byId = /* @__PURE__ */ new Map();
   for (const event of rawMessages) {
     if (!MESSAGE_KINDS.includes(event.kind)) continue;
-    if (deletedIds.has(event.id)) continue;
     if (tagValue(event, "h") !== target.channelId) continue;
+    if (isEventDeleted(event, deletionsByTarget, session)) continue;
     byId.set(event.id, event);
   }
   const filtered = [];
@@ -957,9 +1013,9 @@ function materializeMessages(rawMessages, editEvents, deleteEvents, session, tar
       if (!isRoot && !isReplyInThread) continue;
     } else {
       const isCopy = Boolean(tagValue(event, "buzz:copy-of"));
-      if (root && !isCopy) continue;
+      if (root && !isCopy && !isChannelBroadcast(event)) continue;
     }
-    const edit = latestEdit.get(event.id);
+    const edit = latestAuthorizedEdit(event, editsByTarget, target.channelId, session);
     const content = (edit ? edit.content : event.content).trim();
     if (!content) continue;
     const author = resolveEffectiveAuthor(event, edit, session);
@@ -997,7 +1053,7 @@ async function loadConversationMessages(session, target, options) {
       limit
     },
     {
-      kinds: [EDIT_KIND, DELETE_KIND],
+      kinds: [EDIT_KIND, ...DELETE_KINDS],
       "#h": [target.channelId],
       limit: 100
     }
@@ -1008,7 +1064,7 @@ async function loadConversationMessages(session, target, options) {
       limit
     },
     {
-      kinds: [EDIT_KIND, DELETE_KIND],
+      kinds: [EDIT_KIND, ...DELETE_KINDS],
       "#h": [target.channelId],
       limit: 100
     }
@@ -1016,35 +1072,21 @@ async function loadConversationMessages(session, target, options) {
   const events = await session.read(filters, signal ? { signal } : void 0);
   const rawMessages = events.filter((e) => MESSAGE_KINDS.includes(e.kind));
   const edits = events.filter((e) => e.kind === EDIT_KIND);
-  const deletes = events.filter((e) => e.kind === DELETE_KIND);
+  const deletes = events.filter((e) => DELETE_KINDS.includes(e.kind));
   return materializeMessages(rawMessages, edits, deletes, session, target);
 }
 function materializeChannelThreads(rawMessages, editEvents, deleteEvents, session, channelId) {
-  const deletedIds = /* @__PURE__ */ new Set();
-  for (const del of deleteEvents) {
-    if (del.kind !== DELETE_KIND) continue;
-    for (const tag of del.tags) {
-      if (tag[0] === "e" && tag[1]) deletedIds.add(tag[1]);
-    }
-  }
-  const latestEdit = /* @__PURE__ */ new Map();
-  for (const edit of editEvents) {
-    if (edit.kind !== EDIT_KIND) continue;
-    const originalId = tagValue(edit, "e");
-    if (!originalId) continue;
-    const prev = latestEdit.get(originalId);
-    if (!prev || compareEventsDesc(edit, prev) < 0) {
-      latestEdit.set(originalId, edit);
-    }
-  }
+  const deletionsByTarget = indexDeletions(deleteEvents);
+  const editsByTarget = indexActiveEdits(editEvents, deletionsByTarget, session);
   const byId = /* @__PURE__ */ new Map();
   for (const event of rawMessages) {
     if (!MESSAGE_KINDS.includes(event.kind)) continue;
-    if (deletedIds.has(event.id)) continue;
     if (tagValue(event, "h") !== channelId) continue;
+    if (isEventDeleted(event, deletionsByTarget, session)) continue;
     byId.set(event.id, event);
   }
-  const contentOf = (event) => (latestEdit.get(event.id)?.content ?? event.content).trim();
+  const editFor = (event) => latestAuthorizedEdit(event, editsByTarget, channelId, session);
+  const contentOf = (event) => (editFor(event)?.content ?? event.content).trim();
   const repliesByRoot = /* @__PURE__ */ new Map();
   for (const event of byId.values()) {
     const root = threadRootOf(event);
@@ -1062,10 +1104,10 @@ function materializeChannelThreads(rawMessages, editEvents, deleteEvents, sessio
     if (!latest) continue;
     const rootEvent = byId.get(rootId);
     const rootContent = rootEvent ? contentOf(rootEvent) : "";
-    const rootAuthor = rootEvent ? resolveEffectiveAuthor(rootEvent, latestEdit.get(rootEvent.id), session).name : "Thread";
+    const rootAuthor = rootEvent ? resolveEffectiveAuthor(rootEvent, editFor(rootEvent), session).name : "Thread";
     const latestAuthor = resolveEffectiveAuthor(
       latest,
-      latestEdit.get(latest.id),
+      editFor(latest),
       session
     ).name;
     const latestContent = contentOf(latest);
@@ -1091,13 +1133,13 @@ async function loadChannelThreads(session, channelId, options) {
   const events = await session.read(
     [
       { kinds: MESSAGE_KINDS, "#h": [channelId], limit: 200 },
-      { kinds: [EDIT_KIND, DELETE_KIND], "#h": [channelId], limit: 150 }
+      { kinds: [EDIT_KIND, ...DELETE_KINDS], "#h": [channelId], limit: 150 }
     ],
     signal ? { signal } : void 0
   );
   const rawMessages = events.filter((e) => MESSAGE_KINDS.includes(e.kind));
   const edits = events.filter((e) => e.kind === EDIT_KIND);
-  const deletes = events.filter((e) => e.kind === DELETE_KIND);
+  const deletes = events.filter((e) => DELETE_KINDS.includes(e.kind));
   const presentIds = new Set(rawMessages.map((e) => e.id));
   const missingRootIds = [
     ...new Set(

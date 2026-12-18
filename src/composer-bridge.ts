@@ -47,7 +47,7 @@ function composerContainer(element: HTMLElement | null): HTMLElement | null {
   if (!element) return null;
   return (
     element.closest<HTMLElement>(
-      "[data-composer], form, [role='dialog'], [data-panel-workspace], [data-main-workspace]",
+      "[data-composer], form, [role='dialog'], [data-panel-workspace], [data-main-workspace], [data-solo-focus-pane]",
     ) ?? element.parentElement
   );
 }

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { RelayEvent, RelaySession } from "../src/buzz-types";
 import {
+  loadConversationMessages,
   materializeChannelThreads,
   materializeMessages,
   resolveReplyMentions,
@@ -279,6 +280,218 @@ describe("materializeMessages", () => {
     expect(list[2]?.id).toBe(DUP_ID);
     expect(list[2]?.authorId).toBe(HUMAN);
     expect(list[2]?.isAgent).toBe(false);
+  });
+
+  it("includes broadcast thread replies in main timeline, thread view, and thread summaries (#5350, #5862)", () => {
+    const session = makeSession();
+    const BROADCAST_REPLY = "b".repeat(64);
+    const REGULAR_REPLY = "c".repeat(64);
+    const broadcastEvents: RelayEvent[] = [
+      {
+        id: ROOT,
+        pubkey: HUMAN,
+        kind: 9,
+        created_at: 100,
+        content: "Release checklist",
+        tags: [["h", "chan-1"]],
+      },
+      {
+        id: REGULAR_REPLY,
+        pubkey: AGENT,
+        kind: 9,
+        created_at: 200,
+        content: "Internal thread note",
+        tags: [
+          ["h", "chan-1"],
+          ["e", ROOT, "", "reply"],
+        ],
+      },
+      {
+        id: BROADCAST_REPLY,
+        pubkey: AGENT,
+        kind: 9,
+        created_at: 300,
+        content: "Summary shared to channel",
+        tags: [
+          ["h", "chan-1"],
+          ["e", ROOT, "", "reply"],
+          ["broadcast", "1"],
+        ],
+      },
+    ];
+
+    const timeline = materializeMessages(broadcastEvents, [], [], session, {
+      channelId: "chan-1",
+    });
+    expect(timeline.map((m) => m.id)).toEqual([BROADCAST_REPLY, ROOT]);
+
+    const thread = materializeMessages(broadcastEvents, [], [], session, {
+      channelId: "chan-1",
+      threadId: ROOT,
+    });
+    expect(thread.map((m) => m.id)).toEqual([BROADCAST_REPLY, REGULAR_REPLY, ROOT]);
+
+    const threads = materializeChannelThreads(broadcastEvents, [], [], session, "chan-1");
+    expect(threads).toHaveLength(1);
+    expect(threads[0]?.replyCount).toBe(2);
+    expect(threads[0]?.latestPreview).toBe("Summary shared to channel");
+  });
+
+  it("applies kind 9005 deletions and queries [40003, 5, 9005] in loadConversationMessages", async () => {
+    const session = makeSession();
+    const REMOVED_ID = "7".repeat(64);
+    const KEPT_ID = "8".repeat(64);
+    const raw: RelayEvent[] = [
+      {
+        id: REMOVED_ID,
+        pubkey: AGENT,
+        kind: 9,
+        created_at: 100,
+        content: "Moderated message",
+        tags: [["h", "chan-1"]],
+      },
+      {
+        id: KEPT_ID,
+        pubkey: HUMAN,
+        kind: 9,
+        created_at: 200,
+        content: "Visible message",
+        tags: [["h", "chan-1"]],
+      },
+    ];
+    const modDeletes: RelayEvent[] = [
+      {
+        id: "9".repeat(64),
+        pubkey: AGENT,
+        kind: 9005,
+        created_at: 210,
+        content: "",
+        tags: [
+          ["h", "chan-1"],
+          ["e", REMOVED_ID],
+        ],
+      },
+    ];
+
+    const list = materializeMessages(raw, [], modDeletes, session, {
+      channelId: "chan-1",
+    });
+    expect(list.map((m) => m.id)).toEqual([KEPT_ID]);
+
+    await loadConversationMessages(session, { channelId: "chan-1" });
+    expect(session.read).toHaveBeenCalledWith(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kinds: [40003, 5, 9005],
+          "#h": ["chan-1"],
+        }),
+      ]),
+      undefined,
+    );
+  });
+
+  it("accepts verified agent-owner edits and ignores spoofed edits/deletions or deleted edits", () => {
+    const ATTACKER = "f".repeat(64);
+    const AGENT_MSG = "7".repeat(64);
+    const OWNER_EDIT = "8".repeat(64);
+    const SPOOF_EDIT = "9".repeat(64);
+    const SPOOF_DELETE = "0".repeat(64);
+    const DELETED_EDIT = "d".repeat(64);
+    const DELETE_OF_EDIT = "e".repeat(64);
+
+    const session: RelaySession = {
+      viewer: HUMAN,
+      read: vi.fn(async () => []),
+      profiles: {
+        snapshot: () =>
+          new Map([
+            [AGENT, { pubkey: AGENT, displayName: "Personal", isAgent: true, owner: HUMAN }],
+            [HUMAN, { pubkey: HUMAN, displayName: "Mike", isAgent: false }],
+            [ATTACKER, { pubkey: ATTACKER, displayName: "Eve", isAgent: false }],
+          ]),
+      },
+      messages: { send: vi.fn(() => "s"), reply: vi.fn(() => "r") },
+    };
+
+    const raw: RelayEvent[] = [
+      {
+        id: AGENT_MSG,
+        pubkey: AGENT,
+        kind: 9,
+        created_at: 100,
+        content: "Original agent text",
+        tags: [["h", "chan-1"]],
+      },
+    ];
+
+    const editEvents: RelayEvent[] = [
+      {
+        id: OWNER_EDIT,
+        pubkey: HUMAN,
+        kind: 40003,
+        created_at: 150,
+        content: "Owner-approved edit",
+        tags: [
+          ["h", "chan-1"],
+          ["e", AGENT_MSG],
+        ],
+      },
+      {
+        id: SPOOF_EDIT,
+        pubkey: ATTACKER,
+        kind: 40003,
+        created_at: 200,
+        content: "Spoofed edit from third party",
+        tags: [
+          ["h", "chan-1"],
+          ["e", AGENT_MSG],
+        ],
+      },
+      {
+        id: DELETED_EDIT,
+        pubkey: AGENT,
+        kind: 40003,
+        created_at: 250,
+        content: "Withdrawn newer edit",
+        tags: [
+          ["h", "chan-1"],
+          ["e", AGENT_MSG],
+        ],
+      },
+    ];
+
+    const deleteEvents: RelayEvent[] = [
+      {
+        id: SPOOF_DELETE,
+        pubkey: ATTACKER,
+        kind: 5,
+        created_at: 300,
+        content: "",
+        tags: [
+          ["h", "chan-1"],
+          ["e", AGENT_MSG],
+        ],
+      },
+      {
+        id: DELETE_OF_EDIT,
+        pubkey: AGENT,
+        kind: 5,
+        created_at: 260,
+        content: "",
+        tags: [
+          ["h", "chan-1"],
+          ["e", DELETED_EDIT],
+        ],
+      },
+    ];
+
+    const list = materializeMessages(raw, editEvents, deleteEvents, session, {
+      channelId: "chan-1",
+    });
+    expect(list).toHaveLength(1);
+    expect(list[0]?.content).toBe("Owner-approved edit");
+    expect(list[0]?.authorId).toBe(AGENT);
+    expect(list[0]?.isAgent).toBe(true);
   });
 });
 

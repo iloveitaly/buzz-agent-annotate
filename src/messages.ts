@@ -43,7 +43,7 @@ const HEX_64 = /^[0-9a-f]{64}$/;
 const SUB_SECOND = /^(0|[1-9]\d{0,2})$/;
 const MESSAGE_KINDS = [9, 40002];
 const EDIT_KIND = 40003;
-const DELETE_KIND = 5;
+const DELETE_KINDS = [5, 9005];
 
 /** Buzz 1.0.15 sub-second send order: `ms` is a canonical 0-999 offset within created_at. */
 export function eventMs(event: Pick<RelayEvent, "created_at" | "tags">): number {
@@ -63,6 +63,11 @@ function compareEventsDesc(a: RelayEvent, b: RelayEvent): number {
 
 function tagValue(event: RelayEvent, name: string): string | undefined {
   return event.tags.find((tag) => tag[0] === name)?.[1];
+}
+
+/** Buzz 1.0.19+ "Also send to channel" thread reply (`#5350`, `#5862`). */
+function isChannelBroadcast(event: RelayEvent): boolean {
+  return event.tags.some((tag) => tag[0] === "broadcast" && tag[1] === "1");
 }
 
 function threadRootOf(event: RelayEvent): string | undefined {
@@ -119,7 +124,110 @@ export function resolveEffectiveAuthor(
   return { pubkey: event.pubkey, ...resolveAuthorName(session, event.pubkey) };
 }
 
-/** Applies kind-5 deletions and kind-40003 edits to raw NIP-29 message events. */
+function effectiveAuthorPubkey(event: RelayEvent, session: RelaySession): string {
+  const claimed = relayedFromTag(event);
+  if (claimed && claimed !== event.pubkey) {
+    const profile = session.profiles?.snapshot()?.get(claimed);
+    const ownerMatches = !profile?.owner || profile.owner === event.pubkey;
+    if (profile?.isAgent && ownerMatches) return claimed;
+  }
+  return event.pubkey;
+}
+
+function ownerOfAgent(pubkey: string, session: RelaySession): string | undefined {
+  const profile = session.profiles?.snapshot()?.get(pubkey);
+  return profile?.isAgent && profile.owner ? profile.owner : undefined;
+}
+
+function indexDeletions(
+  deleteEvents: readonly RelayEvent[],
+): ReadonlyMap<string, readonly RelayEvent[]> {
+  const byTarget = new Map<string, RelayEvent[]>();
+  for (const del of deleteEvents) {
+    if (!DELETE_KINDS.includes(del.kind)) continue;
+    for (const tag of del.tags) {
+      if (tag[0] !== "e" || !tag[1]) continue;
+      const list = byTarget.get(tag[1]) ?? [];
+      list.push(del);
+      byTarget.set(tag[1], list);
+    }
+  }
+  return byTarget;
+}
+
+/** Matches Buzz `fold.ts` deletion authority: raw signer, relayed author, agent owner, or NIP-09 `k` tag. */
+function isEventDeleted(
+  event: RelayEvent,
+  deletionsByTarget: ReadonlyMap<string, readonly RelayEvent[]>,
+  session: RelaySession,
+): boolean {
+  const deletions = deletionsByTarget.get(event.id);
+  if (!deletions?.length) return false;
+  const isMessage = MESSAGE_KINDS.includes(event.kind);
+  const effectiveAuthor = isMessage ? effectiveAuthorPubkey(event, session) : event.pubkey;
+  const owner = isMessage ? ownerOfAgent(effectiveAuthor, session) : undefined;
+  return deletions.some(
+    (del) =>
+      del.pubkey === event.pubkey ||
+      (isMessage && del.pubkey === effectiveAuthor) ||
+      (isMessage && Boolean(owner) && del.pubkey === owner) ||
+      (del.kind === 5 &&
+        isMessage &&
+        del.tags.some((t) => t[0] === "k" && t[1] === String(event.kind))),
+  );
+}
+
+/** Matches Buzz `fold.ts` edit authority: raw signer, relayed author, or agent's verified owner in-channel. */
+function canEditEvent(
+  edit: RelayEvent,
+  event: RelayEvent,
+  channelId: string,
+  session: RelaySession,
+): boolean {
+  if (edit.pubkey === event.pubkey) return true;
+  const effectiveAuthor = effectiveAuthorPubkey(event, session);
+  if (edit.pubkey === effectiveAuthor) return true;
+  const owner = ownerOfAgent(effectiveAuthor, session);
+  return Boolean(owner && edit.pubkey === owner && tagValue(edit, "h") === channelId);
+}
+
+function indexActiveEdits(
+  editEvents: readonly RelayEvent[],
+  deletionsByTarget: ReadonlyMap<string, readonly RelayEvent[]>,
+  session: RelaySession,
+): ReadonlyMap<string, readonly RelayEvent[]> {
+  const editsByTarget = new Map<string, RelayEvent[]>();
+  for (const edit of editEvents) {
+    if (edit.kind !== EDIT_KIND) continue;
+    if (isEventDeleted(edit, deletionsByTarget, session)) continue;
+    const originalId = tagValue(edit, "e");
+    if (!originalId) continue;
+    const list = editsByTarget.get(originalId) ?? [];
+    list.push(edit);
+    editsByTarget.set(originalId, list);
+  }
+  return editsByTarget;
+}
+
+function latestAuthorizedEdit(
+  event: RelayEvent,
+  editsByTarget: ReadonlyMap<string, readonly RelayEvent[]>,
+  channelId: string,
+  session: RelaySession,
+): RelayEvent | undefined {
+  const candidates = editsByTarget.get(event.id);
+  if (!candidates?.length) return undefined;
+  let best: RelayEvent | undefined;
+  for (const edit of candidates) {
+    if (!canEditEvent(edit, event, channelId, session)) continue;
+    if (!best || compareEventsDesc(edit, best) < 0) {
+      best = edit;
+    }
+  }
+  return best;
+}
+
+/** Applies kind-5 / kind-9005 deletions and kind-40003 edits to raw NIP-29 message events. */
 export function materializeMessages(
   rawMessages: readonly RelayEvent[],
   editEvents: readonly RelayEvent[],
@@ -127,32 +235,15 @@ export function materializeMessages(
   session: RelaySession,
   target: ConversationTarget,
 ): readonly AnnotatableMessage[] {
-  const deletedIds = new Set<string>();
-  for (const del of deleteEvents) {
-    if (del.kind !== DELETE_KIND) continue;
-    for (const tag of del.tags) {
-      if (tag[0] === "e" && tag[1]) deletedIds.add(tag[1]);
-    }
-  }
-
-  // Latest edit per original message ID (only accepting edits from the same author or verified signer).
-  const latestEdit = new Map<string, RelayEvent>();
-  for (const edit of editEvents) {
-    if (edit.kind !== EDIT_KIND) continue;
-    const originalId = tagValue(edit, "e");
-    if (!originalId) continue;
-    const prev = latestEdit.get(originalId);
-    if (!prev || compareEventsDesc(edit, prev) < 0) {
-      latestEdit.set(originalId, edit);
-    }
-  }
+  const deletionsByTarget = indexDeletions(deleteEvents);
+  const editsByTarget = indexActiveEdits(editEvents, deletionsByTarget, session);
 
   // Deduplicate by id.
   const byId = new Map<string, RelayEvent>();
   for (const event of rawMessages) {
     if (!MESSAGE_KINDS.includes(event.kind)) continue;
-    if (deletedIds.has(event.id)) continue;
     if (tagValue(event, "h") !== target.channelId) continue;
+    if (isEventDeleted(event, deletionsByTarget, session)) continue;
     byId.set(event.id, event);
   }
 
@@ -165,12 +256,12 @@ export function materializeMessages(
       const isReplyInThread = root === target.threadId;
       if (!isRoot && !isReplyInThread) continue;
     } else {
-      // Main timeline: keep top-level messages (no thread root), plus sent-to-channel copies.
+      // Main timeline: keep top-level messages, sent-to-channel copies, and broadcast replies.
       const isCopy = Boolean(tagValue(event, "buzz:copy-of"));
-      if (root && !isCopy) continue;
+      if (root && !isCopy && !isChannelBroadcast(event)) continue;
     }
 
-    const edit = latestEdit.get(event.id);
+    const edit = latestAuthorizedEdit(event, editsByTarget, target.channelId, session);
     const content = (edit ? edit.content : event.content).trim();
     if (!content) continue;
 
@@ -220,7 +311,7 @@ export async function loadConversationMessages(
           limit,
         },
         {
-          kinds: [EDIT_KIND, DELETE_KIND],
+          kinds: [EDIT_KIND, ...DELETE_KINDS],
           "#h": [target.channelId],
           limit: 100,
         },
@@ -232,7 +323,7 @@ export async function loadConversationMessages(
           limit,
         },
         {
-          kinds: [EDIT_KIND, DELETE_KIND],
+          kinds: [EDIT_KIND, ...DELETE_KINDS],
           "#h": [target.channelId],
           limit: 100,
         },
@@ -241,7 +332,7 @@ export async function loadConversationMessages(
   const events = await session.read(filters, signal ? { signal } : undefined);
   const rawMessages = events.filter((e) => MESSAGE_KINDS.includes(e.kind));
   const edits = events.filter((e) => e.kind === EDIT_KIND);
-  const deletes = events.filter((e) => e.kind === DELETE_KIND);
+  const deletes = events.filter((e) => DELETE_KINDS.includes(e.kind));
 
   return materializeMessages(rawMessages, edits, deletes, session, target);
 }
@@ -254,40 +345,27 @@ export function materializeChannelThreads(
   session: RelaySession,
   channelId: string,
 ): readonly ThreadSummary[] {
-  const deletedIds = new Set<string>();
-  for (const del of deleteEvents) {
-    if (del.kind !== DELETE_KIND) continue;
-    for (const tag of del.tags) {
-      if (tag[0] === "e" && tag[1]) deletedIds.add(tag[1]);
-    }
-  }
-
-  const latestEdit = new Map<string, RelayEvent>();
-  for (const edit of editEvents) {
-    if (edit.kind !== EDIT_KIND) continue;
-    const originalId = tagValue(edit, "e");
-    if (!originalId) continue;
-    const prev = latestEdit.get(originalId);
-    if (!prev || compareEventsDesc(edit, prev) < 0) {
-      latestEdit.set(originalId, edit);
-    }
-  }
+  const deletionsByTarget = indexDeletions(deleteEvents);
+  const editsByTarget = indexActiveEdits(editEvents, deletionsByTarget, session);
 
   const byId = new Map<string, RelayEvent>();
   for (const event of rawMessages) {
     if (!MESSAGE_KINDS.includes(event.kind)) continue;
-    if (deletedIds.has(event.id)) continue;
     if (tagValue(event, "h") !== channelId) continue;
+    if (isEventDeleted(event, deletionsByTarget, session)) continue;
     byId.set(event.id, event);
   }
 
+  const editFor = (event: RelayEvent) =>
+    latestAuthorizedEdit(event, editsByTarget, channelId, session);
   const contentOf = (event: RelayEvent) =>
-    (latestEdit.get(event.id)?.content ?? event.content).trim();
+    (editFor(event)?.content ?? event.content).trim();
 
   const repliesByRoot = new Map<string, RelayEvent[]>();
   for (const event of byId.values()) {
     const root = threadRootOf(event);
     if (!root) continue;
+    // Skip legacy buzz:copy-of duplicates; broadcast replies (["broadcast", "1"]) have a root and stay counted.
     if (tagValue(event, "buzz:copy-of")) continue;
     if (!contentOf(event)) continue;
     const list = repliesByRoot.get(root) ?? [];
@@ -303,11 +381,11 @@ export function materializeChannelThreads(
     const rootEvent = byId.get(rootId);
     const rootContent = rootEvent ? contentOf(rootEvent) : "";
     const rootAuthor = rootEvent
-      ? resolveEffectiveAuthor(rootEvent, latestEdit.get(rootEvent.id), session).name
+      ? resolveEffectiveAuthor(rootEvent, editFor(rootEvent), session).name
       : "Thread";
     const latestAuthor = resolveEffectiveAuthor(
       latest,
-      latestEdit.get(latest.id),
+      editFor(latest),
       session,
     ).name;
     const latestContent = contentOf(latest);
@@ -342,14 +420,14 @@ export async function loadChannelThreads(
   const events = await session.read(
     [
       { kinds: MESSAGE_KINDS, "#h": [channelId], limit: 200 },
-      { kinds: [EDIT_KIND, DELETE_KIND], "#h": [channelId], limit: 150 },
+      { kinds: [EDIT_KIND, ...DELETE_KINDS], "#h": [channelId], limit: 150 },
     ],
     signal ? { signal } : undefined,
   );
 
   const rawMessages = events.filter((e) => MESSAGE_KINDS.includes(e.kind));
   const edits = events.filter((e) => e.kind === EDIT_KIND);
-  const deletes = events.filter((e) => e.kind === DELETE_KIND);
+  const deletes = events.filter((e) => DELETE_KINDS.includes(e.kind));
 
   // Fetch any thread root messages that fell outside the 200-event window so titles are accurate.
   const presentIds = new Set(rawMessages.map((e) => e.id));
