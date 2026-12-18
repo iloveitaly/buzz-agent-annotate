@@ -49,18 +49,8 @@ describe("built plugin.js contract", () => {
       },
     });
 
-    // Older hosts without summaryAccessories skip summary accessory registration.
-    mod.apply(makeCtx());
-    expect(registerAccessory).not.toHaveBeenCalled();
-
-    // Buzz 1.0.17+ hosts with summaryAccessories register the reply-summary Annotate chip.
     mod.apply(makeCtx(true));
-    expect(registerAccessory).toHaveBeenCalledWith(
-      expect.objectContaining({
-        id: "annotate-thread-summary",
-        placement: "summary",
-      }),
-    );
+    expect(registerAccessory).not.toHaveBeenCalled();
 
     expect(registerTool).toHaveBeenCalled();
     expect(registerMessageAction).toHaveBeenCalledWith(

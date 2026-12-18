@@ -2754,51 +2754,6 @@ function apply(ctx) {
       return null;
     }
   });
-  if (ctx.conversation.summaryAccessories === true && typeof ctx.conversation.registerAccessory === "function") {
-    ctx.conversation.registerAccessory({
-      id: "annotate-thread-summary",
-      title: "Annotate thread",
-      placement: "summary",
-      order: 60,
-      component: function AnnotateSummaryChip({ scope, channelId, message }) {
-        if (!message || message.threadRootId) return null;
-        const onClick = (event) => {
-          event.stopPropagation();
-          openAnnotator({
-            target: {
-              ...scope ? { scope } : {},
-              channelId: message.channelId || channelId,
-              threadId: message.id
-            }
-          });
-        };
-        const uiButton = ctx.reflect.get("ui")?.Button;
-        if (uiButton) {
-          return h(
-            uiButton,
-            {
-              size: "xs",
-              variant: "outline-subtle",
-              shape: "capsule",
-              title: "Annotate latest reply in this thread",
-              onClick
-            },
-            "Annotate"
-          );
-        }
-        return h(
-          "button",
-          {
-            type: "button",
-            className: "ba-btn",
-            title: "Annotate latest reply in this thread",
-            onClick
-          },
-          "Annotate"
-        );
-      }
-    });
-  }
 }
 export {
   apply,
