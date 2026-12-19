@@ -508,11 +508,21 @@ describe("AnnotateQuickView keyboard workflows", () => {
     expect(container.querySelector(".ba-md-code")?.textContent).toBe("op");
     expect(container.querySelector(".ba-md-file-ref")?.textContent).toBe("onepassword.md");
 
-    // Annotating row 4 (index 4 = table body row) still quotes raw Markdown (with file:// stripped by formatter).
+    // Moving onto the table separator row omits inline row actions; moving to the data row renders compact actions.
     await act(async () => {
       pressKey("j");
       pressKey("j");
       pressKey("j");
+    });
+    expect(container.querySelector(".ba-row-actions")).toBeNull();
+
+    await act(async () => {
+      pressKey("j");
+    });
+    expect(container.querySelector(".ba-row-actions")).toBeTruthy();
+    expect(container.querySelectorAll(".ba-row-actions .ba-row-btn")).toHaveLength(3);
+
+    await act(async () => {
       pressKey("y", { ctrlKey: true, code: "KeyY" });
     });
     expect(container.textContent).toContain("1 note");

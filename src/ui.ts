@@ -1501,21 +1501,15 @@ export function createAnnotateQuickView(
                                   ...(fenceInfo ? { fence: fenceInfo } : {}),
                                 }),
                           ),
-                          isActive && !editor && line.kind !== "blank"
+                          isActive && !editor && line.kind !== "blank" && tableInfo?.role !== "separator"
                             ? h(
                                 "span",
-                                {
-                                  style: {
-                                    display: "inline-flex",
-                                    gap: "4px",
-                                    flexShrink: 0,
-                                  },
-                                },
+                                { className: "ba-row-actions" },
                                 h(
                                   "button",
                                   {
                                     type: "button",
-                                    className: "ba-btn ba-btn-yes",
+                                    className: "ba-btn ba-row-btn ba-btn-yes",
                                     title: "Mark Yes (Ctrl+Y)",
                                     onMouseDown: keepFocus,
                                     onClick: (e: MouseEvent) => {
@@ -1529,7 +1523,7 @@ export function createAnnotateQuickView(
                                   "button",
                                   {
                                     type: "button",
-                                    className: "ba-btn ba-btn-no",
+                                    className: "ba-btn ba-row-btn ba-btn-no",
                                     title: "Mark No (Ctrl+N)",
                                     onMouseDown: keepFocus,
                                     onClick: (e: MouseEvent) => {
@@ -1543,7 +1537,7 @@ export function createAnnotateQuickView(
                                   "button",
                                   {
                                     type: "button",
-                                    className: "ba-btn",
+                                    className: "ba-btn ba-row-btn",
                                     title: "Add comment (Enter)",
                                     onMouseDown: keepFocus,
                                     onClick: (e: MouseEvent) => {

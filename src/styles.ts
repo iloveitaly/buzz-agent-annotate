@@ -2,7 +2,7 @@
 
 export const ANNOTATE_STYLES = `
 .buzz-dialog:has([data-iloveitaly-annotate="root"]) {
-  --dialog-top: 2.5rem;
+  --dialog-top: 3.25rem;
   --dialog-available-height: calc(100dvh - 5rem);
   width: min(76rem, calc(100vw - 3rem));
   max-width: none;
@@ -11,9 +11,9 @@ export const ANNOTATE_STYLES = `
 }
 
 .buzz-dialog:has([data-iloveitaly-annotate="root"][data-fullscreen="true"]) {
-  --dialog-top: 1rem;
-  --dialog-available-height: calc(100dvh - 2rem);
-  width: calc(100vw - 2rem);
+  --dialog-top: 3.25rem;
+  --dialog-available-height: calc(100dvh - 4.5rem);
+  width: calc(100vw - 2.5rem);
   max-width: none;
   height: var(--dialog-available-height);
   max-height: var(--dialog-available-height);
@@ -217,17 +217,33 @@ export const ANNOTATE_STYLES = `
 
 .ba-line-row {
   display: grid;
-  grid-template-columns: 36px minmax(0, 1fr) auto;
+  grid-template-columns: 36px minmax(0, 1fr) 128px;
   gap: 8px;
-  align-items: baseline;
+  align-items: start;
   padding: 3px 14px 3px 8px;
   cursor: pointer;
+}
+
+.ba-row-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  height: 21px;
+}
+
+.ba-row-btn {
+  height: 21px;
+  padding: 0 7px;
+  font-size: 11.5px;
+  line-height: 1;
 }
 
 .ba-line-num {
   text-align: right;
   font-family: var(--font-system-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   font-size: 11px;
+  line-height: 21px;
   color: var(--text-subtle, #888);
   user-select: none;
   opacity: 0.7;
@@ -238,7 +254,7 @@ export const ANNOTATE_STYLES = `
   width: 100%;
   white-space: pre-wrap;
   word-break: break-word;
-  line-height: 1.5;
+  line-height: 21px;
 }
 
 [data-raw="true"] .ba-line-text[data-kind="heading"] {
@@ -251,8 +267,9 @@ export const ANNOTATE_STYLES = `
 [data-raw="true"] .ba-line-text[data-kind="code-fence"] {
   font-family: var(--font-system-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   font-size: 12.5px;
+  line-height: 21px;
   background: var(--surface-inset, rgba(128, 128, 128, 0.09));
-  padding: 1px 6px;
+  padding: 0 6px;
   border-radius: 4px;
 }
 
@@ -276,7 +293,7 @@ export const ANNOTATE_STYLES = `
 }
 
 .ba-md-link {
-  color: var(--affordance-accent-prominent, #2563eb);
+  color: var(--text-link, #2563eb);
   text-decoration: underline;
   text-underline-offset: 2px;
   cursor: pointer;
@@ -367,7 +384,7 @@ export const ANNOTATE_STYLES = `
 .ba-md-hr {
   display: block;
   height: 1px;
-  margin: 7px 0;
+  margin: 10px 0;
   background: var(--border-prominent, rgba(128, 128, 128, 0.3));
 }
 
@@ -375,7 +392,7 @@ export const ANNOTATE_STYLES = `
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 14px;
+  min-height: 21px;
 }
 
 .ba-md-fence::after {
