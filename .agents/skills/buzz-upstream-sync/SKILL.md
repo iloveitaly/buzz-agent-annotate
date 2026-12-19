@@ -15,7 +15,7 @@ description: >-
 Systematically inspect upstream `block/buzz-app` changes between this plugin's
 current target Buzz version and a newer Buzz Desktop release, filter for
 capabilities external zero-permission plugins can actually use, immediately
-adopt beneficial and version-keeping updates, verify, reload, and commit the plugin changes, and
+adopt beneficial and version-keeping updates, verify, reload, commit, and push the plugin changes, and
 report the full 3-bucket summary.
 
 For the exact upstream contract file map, `gh api` commands, and known
@@ -132,7 +132,7 @@ When implementing (default behavior unless the user asked for an audit only):
 5. **Update `README.md`:** Document any new user-facing entry points, shortcuts,
    or version-gated capabilities in `README.md`.
 
-### 6. Verify, Rebuild, Reload, and Commit
+### 6. Verify, Rebuild, Reload, Commit, and Push
 
 Run the full verification and reload sequence:
 
@@ -144,4 +144,4 @@ buzzodz plugin reload com.iloveitaly.annotate
 - Confirm `pnpm check` (`typecheck` + `build` + `vitest run`) passes and
   `plugin.js` is freshly rebuilt with zero runtime imports.
 - Confirm `buzzodz plugin reload com.iloveitaly.annotate` succeeds cleanly.
-- Once verification and reload succeed, stage the modified plugin files (including rebuilt `plugin.js`) and automatically create a concise git commit (matching the repo's conventional commit style, e.g., `feat: sync Buzz 1.0.X ...`). Leave `git push` to the user unless they explicitly ask to push.
+- Once verification and reload succeed, stage the modified plugin files (including rebuilt `plugin.js`), automatically create a concise git commit (matching the repo's conventional commit style, e.g., `feat: sync Buzz 1.0.X ...`), and push to `origin`.
