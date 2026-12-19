@@ -3,6 +3,11 @@ import type { BuzzContext, QuickViewProps } from "./buzz-types";
 import type { ComposerBridge, ConversationTarget } from "./composer-bridge";
 import { writeClipboard } from "./composer-bridge";
 import {
+  analyzeCodeFences,
+  analyzeTableLines,
+  renderFormattedLine,
+} from "./markdown";
+import {
   type SwitchableTarget,
   loadChannelThreads,
   loadConversationMessages,
@@ -87,18 +92,19 @@ function keepFocus(event: { preventDefault(): void }): void {
 }
 
 const FULLSCREEN_STORAGE_KEY = "com.iloveitaly.annotate.fullscreen";
+const RAW_MARKDOWN_STORAGE_KEY = "com.iloveitaly.annotate.rawMarkdown";
 
-function readFullscreenPreference(): boolean {
+function readBoolPreference(key: string): boolean {
   try {
-    return globalThis.localStorage?.getItem(FULLSCREEN_STORAGE_KEY) === "true";
+    return globalThis.localStorage?.getItem(key) === "true";
   } catch {
     return false;
   }
 }
 
-function writeFullscreenPreference(next: boolean): void {
+function writeBoolPreference(key: string, next: boolean): void {
   try {
-    globalThis.localStorage?.setItem(FULLSCREEN_STORAGE_KEY, next ? "true" : "false");
+    globalThis.localStorage?.setItem(key, next ? "true" : "false");
   } catch {
     // Ignore storage failures in restricted contexts.
   }
@@ -157,13 +163,24 @@ export function createAnnotateQuickView(
     const [confirmDiscard, setConfirmDiscard] = React.useState(false);
     const [busy, setBusy] = React.useState(false);
     const [fullscreen, setFullscreen] = React.useState<boolean>(() =>
-      readFullscreenPreference(),
+      readBoolPreference(FULLSCREEN_STORAGE_KEY),
+    );
+    const [rawMarkdown, setRawMarkdown] = React.useState<boolean>(() =>
+      readBoolPreference(RAW_MARKDOWN_STORAGE_KEY),
     );
 
     const toggleFullscreen = () => {
       setFullscreen((prev) => {
         const next = !prev;
-        writeFullscreenPreference(next);
+        writeBoolPreference(FULLSCREEN_STORAGE_KEY, next);
+        return next;
+      });
+    };
+
+    const toggleRawMarkdown = () => {
+      setRawMarkdown((prev) => {
+        const next = !prev;
+        writeBoolPreference(RAW_MARKDOWN_STORAGE_KEY, next);
         return next;
       });
     };
@@ -182,6 +199,14 @@ export function createAnnotateQuickView(
     const parsedLines = React.useMemo(
       () => parseMessageLines(currentMessage?.content ?? ""),
       [currentMessage?.content],
+    );
+    const tableLines = React.useMemo(
+      () => analyzeTableLines(parsedLines),
+      [parsedLines],
+    );
+    const codeFences = React.useMemo(
+      () => analyzeCodeFences(parsedLines),
+      [parsedLines],
     );
     const currentAnnotations = currentMessage
       ? (annotationsByMessage[currentMessage.id] ?? [])
@@ -789,6 +814,13 @@ export function createAnnotateQuickView(
         return;
       }
 
+      if (key === "m" && !mod && !event.altKey && !event.shiftKey) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        toggleRawMarkdown();
+        return;
+      }
+
       // 3. Global delivery chords (work in annotate, preview, and picker modes).
       if (key === "Enter" && mod && !event.shiftKey && mode !== "threads") {
         event.preventDefault();
@@ -1120,6 +1152,7 @@ export function createAnnotateQuickView(
         tabIndex: -1,
         "data-iloveitaly-annotate": "root",
         "data-fullscreen": fullscreen ? "true" : "false",
+        "data-raw": rawMarkdown ? "true" : "false",
       },
       // Header
       h(
@@ -1161,6 +1194,23 @@ export function createAnnotateQuickView(
         h(
           "div",
           { className: "ba-header-actions" },
+          mode === "annotate"
+            ? h(
+                "button",
+                {
+                  type: "button",
+                  className: "ba-btn",
+                  title: rawMarkdown
+                    ? "Show formatted Markdown (m)"
+                    : "Show raw Markdown source (m)",
+                  "aria-pressed": rawMarkdown ? "true" : "false",
+                  onMouseDown: keepFocus,
+                  onClick: toggleRawMarkdown,
+                },
+                rawMarkdown ? "Formatted " : "Raw ",
+                h("span", { className: "ba-kbd" }, "m"),
+              )
+            : null,
           h(
             "button",
             {
@@ -1411,6 +1461,8 @@ export function createAnnotateQuickView(
                         ? (covering.verdict ?? "comment")
                         : undefined;
                       const endingNotes = notesEndingAt.get(line.index) ?? [];
+                      const tableInfo = rawMarkdown ? undefined : tableLines.get(line.index);
+                      const fenceInfo = rawMarkdown ? undefined : codeFences.get(line.index);
 
                       return h(
                         "div",
@@ -1422,6 +1474,7 @@ export function createAnnotateQuickView(
                           className: "ba-line-wrap",
                           "data-active": isActive ? "true" : "false",
                           "data-selected": isSelected ? "true" : "false",
+                          ...(tableInfo ? { "data-table-role": tableInfo.role } : {}),
                           ...(verdictTone ? { "data-verdict": verdictTone } : {}),
                         },
                         h(
@@ -1441,7 +1494,12 @@ export function createAnnotateQuickView(
                               className: "ba-line-text",
                               "data-kind": line.kind,
                             },
-                            line.raw || " ",
+                            rawMarkdown
+                              ? line.raw || " "
+                              : renderFormattedLine(h, line, {
+                                  ...(tableInfo ? { table: tableInfo } : {}),
+                                  ...(fenceInfo ? { fence: fenceInfo } : {}),
+                                }),
                           ),
                           isActive && !editor && line.kind !== "blank"
                             ? h(
@@ -1712,6 +1770,7 @@ export function createAnnotateQuickView(
               h("span", { key: "y" }, h("span", { className: "ba-kbd" }, "y"), " copy"),
               h("span", { key: "t" }, h("span", { className: "ba-kbd" }, "t"), " threads"),
               h("span", { key: "r" }, h("span", { className: "ba-kbd" }, "r"), " replies"),
+              h("span", { key: "md" }, h("span", { className: "ba-kbd" }, "m"), rawMarkdown ? " formatted" : " raw"),
               h("span", { key: "full" }, h("span", { className: "ba-kbd" }, "f"), fullscreen ? " compact" : " full"),
               h("span", { key: "ins" }, h("span", { className: "ba-kbd" }, "⇧↵"), " insert"),
               h("span", { key: "snd" }, h("span", { className: "ba-kbd" }, "⌘↵"), " send"),

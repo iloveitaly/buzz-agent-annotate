@@ -472,4 +472,71 @@ describe("AnnotateQuickView keyboard workflows", () => {
     expect(getRootEl().getAttribute("data-fullscreen")).toBe("false");
     expect(localStorage.getItem("com.iloveitaly.annotate.fullscreen")).toBe("false");
   });
+
+  it("renders formatted Markdown and tables by default, quotes raw Markdown, and toggles raw mode with m", async () => {
+    const RICH_MSG = "9".repeat(64);
+    await mountAnnotator({
+      target: { scope: "origin", channelId: "chan-1", threadId: THREAD_A },
+      preferredMessageId: RICH_MSG,
+      fallbackMessage: {
+        id: RICH_MSG,
+        channelId: "chan-1",
+        threadRootId: THREAD_A,
+        authorId: AGENT,
+        authorName: "Personal",
+        isAgent: true,
+        createdAt: 400,
+        content: [
+          "## Plan",
+          "",
+          "| Task | Reference |",
+          "| --- | --- |",
+          "| **Verify** `op` | [onepassword.md](file:///tmp/onepassword.md) |",
+        ].join("\n"),
+      },
+    });
+
+    const getRootEl = () =>
+      container.querySelector('[data-iloveitaly-annotate="root"]') as HTMLDivElement;
+
+    // Formatted Markdown renders cleanly by default.
+    expect(getRootEl().getAttribute("data-raw")).toBe("false");
+    expect(container.querySelector(".ba-md-heading")?.textContent).toBe("Plan");
+    expect(container.querySelectorAll(".ba-md-table-row")).toHaveLength(2);
+    expect(container.querySelector(".ba-md-table-sep")).toBeTruthy();
+    expect(container.querySelector("strong")?.textContent).toBe("Verify");
+    expect(container.querySelector(".ba-md-code")?.textContent).toBe("op");
+    expect(container.querySelector(".ba-md-file-ref")?.textContent).toBe("onepassword.md");
+
+    // Annotating row 4 (index 4 = table body row) still quotes raw Markdown (with file:// stripped by formatter).
+    await act(async () => {
+      pressKey("j");
+      pressKey("j");
+      pressKey("j");
+      pressKey("y", { ctrlKey: true, code: "KeyY" });
+    });
+    expect(container.textContent).toContain("1 note");
+
+    // Inside inline editor, typing `m` must NOT toggle raw Markdown mode.
+    await act(async () => {
+      pressKey("Enter");
+    });
+    expect(container.querySelector("textarea")).toBeTruthy();
+    await act(async () => {
+      pressKey("m");
+    });
+    expect(getRootEl().getAttribute("data-raw")).toBe("false");
+    await act(async () => {
+      pressKey("Escape");
+    });
+
+    // Pressing `m` outside editors toggles raw Markdown source and persists preference.
+    await act(async () => {
+      pressKey("m");
+    });
+    expect(getRootEl().getAttribute("data-raw")).toBe("true");
+    expect(localStorage.getItem("com.iloveitaly.annotate.rawMarkdown")).toBe("true");
+    expect(container.querySelector(".ba-md-table-row")).toBeNull();
+    expect(container.textContent).toContain("[onepassword.md](file:///tmp/onepassword.md)");
+  });
 });

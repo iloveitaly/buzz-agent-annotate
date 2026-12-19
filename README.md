@@ -45,6 +45,7 @@ buzz://plugin-install?repository=https%3A%2F%2Fgithub.com%2Filoveitaly%2Fbuzz-ag
 | Annotate | **`t`** | Open **Thread & conversation picker** (`/` filters, `j`/`k` move, `Enter` switches) |
 | Annotate | `r` | Open **Reply picker** (`/` filters, `j`/`k` move, `Enter` switches) |
 | Annotate | `p` | Preview exact consolidated Markdown |
+| Any view | **`m`** | Toggle formatted / raw Markdown view (persisted across sessions) |
 | Any view | **`f`** | Toggle fullscreen size (persisted across sessions) |
 | Annotate / Preview | **`Shift+Enter`** | **Insert** into the live channel/thread composer draft (without sending) |
 | Annotate / Preview | **`⌘Enter`** (`Ctrl+Enter`) | **Send** consolidated reply immediately to the thread/channel |

@@ -408,19 +408,21 @@ var ANNOTATE_STYLES = `
 }
 
 .ba-line-text {
+  min-width: 0;
+  width: 100%;
   white-space: pre-wrap;
   word-break: break-word;
   line-height: 1.5;
 }
 
-.ba-line-text[data-kind="heading"] {
+[data-raw="true"] .ba-line-text[data-kind="heading"] {
   font-weight: 700;
   font-size: 15px;
   padding-top: 4px;
 }
 
 .ba-line-text[data-kind="code"],
-.ba-line-text[data-kind="code-fence"] {
+[data-raw="true"] .ba-line-text[data-kind="code-fence"] {
   font-family: var(--font-system-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   font-size: 12.5px;
   background: var(--surface-inset, rgba(128, 128, 128, 0.09));
@@ -428,7 +430,7 @@ var ANNOTATE_STYLES = `
   border-radius: 4px;
 }
 
-.ba-line-text[data-kind="quote"] {
+[data-raw="true"] .ba-line-text[data-kind="quote"] {
   color: var(--text-subtle, #666);
   border-left: 2px solid var(--border-prominent, rgba(128, 128, 128, 0.4));
   padding-left: 8px;
@@ -436,6 +438,168 @@ var ANNOTATE_STYLES = `
 
 .ba-line-text[data-kind="blank"] {
   min-height: 14px;
+}
+
+.ba-md-code {
+  font-family: var(--font-system-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 0.88em;
+  background: var(--surface-inset, rgba(128, 128, 128, 0.11));
+  border: 1px solid var(--border-subtle, rgba(128, 128, 128, 0.18));
+  padding: 0 4px;
+  border-radius: 4px;
+}
+
+.ba-md-link {
+  color: var(--affordance-accent-prominent, #2563eb);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.ba-md-link:hover {
+  opacity: 0.85;
+}
+
+.ba-md-file-ref {
+  display: inline-block;
+  font-family: var(--font-system-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 0.88em;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: rgba(59, 130, 246, 0.11);
+  border: 1px solid rgba(59, 130, 246, 0.25);
+  color: var(--text-standard, inherit);
+}
+
+.ba-md-del {
+  opacity: 0.7;
+  text-decoration: line-through;
+}
+
+.ba-md-heading {
+  display: block;
+  font-weight: 700;
+  line-height: 1.35;
+  padding-top: 3px;
+}
+
+.ba-md-heading[data-level="1"] {
+  font-size: 17px;
+}
+
+.ba-md-heading[data-level="2"] {
+  font-size: 15.5px;
+}
+
+.ba-md-heading[data-level="3"] {
+  font-size: 14.5px;
+}
+
+.ba-md-heading[data-level="4"],
+.ba-md-heading[data-level="5"],
+.ba-md-heading[data-level="6"] {
+  font-size: 14px;
+}
+
+.ba-md-list {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+}
+
+.ba-md-list-marker {
+  color: var(--text-subtle, #666);
+  font-weight: 600;
+  flex-shrink: 0;
+  user-select: none;
+}
+
+.ba-md-list-body {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.ba-md-check {
+  flex-shrink: 0;
+  user-select: none;
+  font-size: 14px;
+  line-height: 1;
+  color: var(--text-subtle, #666);
+}
+
+.ba-md-check[data-checked="true"] {
+  color: #2d8a60;
+}
+
+.ba-md-quote {
+  display: block;
+  color: var(--text-subtle, #666);
+  border-left: 2px solid var(--border-prominent, rgba(128, 128, 128, 0.45));
+  padding-left: 9px;
+}
+
+.ba-md-hr {
+  display: block;
+  height: 1px;
+  margin: 7px 0;
+  background: var(--border-prominent, rgba(128, 128, 128, 0.3));
+}
+
+.ba-md-fence {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 14px;
+}
+
+.ba-md-fence::after {
+  content: "";
+  flex: 1 1 auto;
+  height: 1px;
+  background: var(--border-subtle, rgba(128, 128, 128, 0.22));
+}
+
+.ba-md-fence-lang {
+  font-family: var(--font-system-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11px;
+  color: var(--text-subtle, #777);
+  background: var(--surface-inset, rgba(128, 128, 128, 0.1));
+  padding: 0 6px;
+  border-radius: 4px;
+  text-transform: lowercase;
+}
+
+.ba-line-wrap[data-table-role="separator"] .ba-line-row {
+  padding-top: 1px;
+  padding-bottom: 1px;
+}
+
+.ba-md-table-sep {
+  display: block;
+  height: 2px;
+  margin: 2px 0;
+  background: var(--border-prominent, rgba(128, 128, 128, 0.38));
+  border-radius: 1px;
+}
+
+.ba-md-table-row {
+  display: grid;
+  gap: 12px;
+  align-items: start;
+  width: 100%;
+  padding: 1px 0;
+}
+
+.ba-md-table-row[data-role="header"] {
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--text-standard, inherit);
+}
+
+.ba-md-table-cell {
+  min-width: 0;
+  word-break: break-word;
+  line-height: 1.45;
 }
 
 .ba-line-note {
@@ -676,6 +840,596 @@ var ANNOTATE_STYLES = `
   flex-shrink: 0;
 }
 `;
+
+// src/markdown.ts
+var SEPARATOR_CELL_RE = /^:?-{1,}:?$/;
+var STRICT_SINGLE_SEP_RE = /^:?-{3,}:?$/;
+var HR_RE = /^\s*(?:---+|\*\*\*+|___+)\s*$/;
+var LIST_DETAIL_RE = /^(\s*)(?:([-*+])|(\d+[.)]))\s+(?:\[([ xX])\]\s+)?(.*)$/;
+var ESCAPABLE_RE = /^[\\`*_{}[\]()#+\-.!|~]/;
+var BARE_URL_RE = /^https?:\/\/[^\s<>()]+/i;
+var MAX_INLINE_DEPTH = 4;
+function countPrecedingBackslashes(value, index) {
+  let count = 0;
+  for (let i = index - 1; i >= 0 && value[i] === "\\"; i--) {
+    count++;
+  }
+  return count;
+}
+function findClosingBackticks(text, from, tickCount) {
+  let i = from;
+  while (i < text.length) {
+    if (text[i] === "`") {
+      let run = 0;
+      while (i + run < text.length && text[i + run] === "`") run++;
+      if (run === tickCount) return i;
+      i += run;
+      continue;
+    }
+    i++;
+  }
+  return -1;
+}
+function splitTableRow(raw) {
+  const trimmed = raw.trim();
+  if (!trimmed || !trimmed.includes("|")) return null;
+  let start = 0;
+  let end = trimmed.length;
+  if (trimmed[0] === "|") start = 1;
+  if (end > start && trimmed[end - 1] === "|" && countPrecedingBackslashes(trimmed, end - 1) % 2 === 0) {
+    end -= 1;
+  }
+  const slice = trimmed.slice(start, end);
+  const cells = [];
+  let current = "";
+  let inCodeTicks = 0;
+  let sawUnescapedPipe = trimmed.startsWith("|") || trimmed.endsWith("|");
+  for (let i = 0; i < slice.length; i++) {
+    const ch = slice[i];
+    if (ch === "`") {
+      let run = 0;
+      while (i + run < slice.length && slice[i + run] === "`") run++;
+      if (inCodeTicks === 0) {
+        if (findClosingBackticks(slice, i + run, run) !== -1) {
+          inCodeTicks = run;
+        }
+      } else if (run === inCodeTicks) {
+        inCodeTicks = 0;
+      }
+      current += slice.slice(i, i + run);
+      i += run - 1;
+      continue;
+    }
+    if (inCodeTicks === 0 && ch === "\\" && i + 1 < slice.length) {
+      const next = slice[i + 1];
+      if (next === "|") {
+        current += "|";
+        i++;
+        continue;
+      }
+      current += ch + next;
+      i++;
+      continue;
+    }
+    if (inCodeTicks === 0 && ch === "|") {
+      sawUnescapedPipe = true;
+      cells.push(current.trim());
+      current = "";
+      continue;
+    }
+    current += ch;
+  }
+  if (!sawUnescapedPipe) return null;
+  cells.push(current.trim());
+  return cells;
+}
+function parseSeparatorRow(raw) {
+  const cells = splitTableRow(raw);
+  if (!cells || cells.length === 0) return null;
+  const trimmed = raw.trim();
+  if (cells.length === 1) {
+    if (!trimmed.startsWith("|") || !trimmed.endsWith("|")) return null;
+    if (!STRICT_SINGLE_SEP_RE.test(cells[0])) return null;
+  } else if (!cells.every((cell) => SEPARATOR_CELL_RE.test(cell))) {
+    return null;
+  }
+  return cells.map((cell) => {
+    const left = cell.startsWith(":");
+    const right = cell.endsWith(":");
+    if (left && right) return "center";
+    if (right) return "right";
+    return "left";
+  });
+}
+function estimateCellDisplayWidth(cell) {
+  const plain = cell.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/[`*_~]/g, "").trim();
+  return plain.length;
+}
+function normalizeRowCells(cells, columnCount) {
+  if (cells.length === columnCount) return cells;
+  if (cells.length < columnCount) {
+    return [...cells, ...Array(columnCount - cells.length).fill("")];
+  }
+  const head = cells.slice(0, columnCount - 1);
+  const tail = cells.slice(columnCount - 1).join(" | ");
+  return [...head, tail];
+}
+function isTableEligibleLine(line) {
+  return Boolean(
+    line && line.kind !== "blank" && line.kind !== "code" && line.kind !== "code-fence"
+  );
+}
+function analyzeTableLines(lines) {
+  const result = /* @__PURE__ */ new Map();
+  for (let i = 0; i < lines.length - 1; i++) {
+    const headerLine = lines[i];
+    const sepLine = lines[i + 1];
+    if (!isTableEligibleLine(headerLine) || !isTableEligibleLine(sepLine)) continue;
+    const headerTrimmed = headerLine.raw.trim();
+    const headerCells = splitTableRow(headerLine.raw);
+    if (!headerCells) continue;
+    if (headerCells.length < 2 && !(headerTrimmed.startsWith("|") && headerTrimmed.endsWith("|"))) {
+      continue;
+    }
+    const alignments = parseSeparatorRow(sepLine.raw);
+    if (!alignments || alignments.length !== headerCells.length) continue;
+    const columnCount = headerCells.length;
+    const bodyRows = [];
+    let j = i + 2;
+    while (j < lines.length) {
+      const candidate = lines[j];
+      if (!isTableEligibleLine(candidate)) break;
+      const rowCells = splitTableRow(candidate.raw);
+      if (!rowCells) break;
+      bodyRows.push({
+        index: candidate.index,
+        cells: normalizeRowCells(rowCells, columnCount)
+      });
+      j++;
+    }
+    const allRows = [headerCells, ...bodyRows.map((row) => row.cells)];
+    const tracks = [];
+    for (let col = 0; col < columnCount; col++) {
+      let maxLen = 0;
+      let totalLen = 0;
+      for (const row of allRows) {
+        const len = estimateCellDisplayWidth(row[col] ?? "");
+        if (len > maxLen) maxLen = len;
+        totalLen += len;
+      }
+      const avgLen = totalLen / allRows.length;
+      const weight = Math.min(72, Math.max(6, Math.round(avgLen * 0.6 + maxLen * 0.4)));
+      const minWidth = maxLen <= 4 ? "2.25rem" : "3.5rem";
+      tracks.push(`minmax(${minWidth}, ${weight}fr)`);
+    }
+    const colTemplate = tracks.join(" ");
+    result.set(headerLine.index, {
+      role: "header",
+      cells: headerCells,
+      alignments,
+      colTemplate
+    });
+    result.set(sepLine.index, {
+      role: "separator",
+      cells: [],
+      alignments,
+      colTemplate
+    });
+    for (const row of bodyRows) {
+      result.set(row.index, {
+        role: "row",
+        cells: row.cells,
+        alignments,
+        colTemplate
+      });
+    }
+    i = j - 1;
+  }
+  return result;
+}
+function analyzeCodeFences(lines) {
+  const result = /* @__PURE__ */ new Map();
+  let open = false;
+  for (const line of lines) {
+    if (line.kind !== "code-fence") continue;
+    if (!open) {
+      const lang = line.raw.trim().replace(/^(?:`{3,}|~{3,})/, "").trim();
+      result.set(line.index, { role: "open", lang });
+      open = true;
+    } else {
+      result.set(line.index, { role: "close", lang: "" });
+      open = false;
+    }
+  }
+  return result;
+}
+function pushText(tokens, text) {
+  if (!text) return;
+  const last = tokens[tokens.length - 1];
+  if (last?.type === "text") {
+    tokens[tokens.length - 1] = { type: "text", text: last.text + text };
+  } else {
+    tokens.push({ type: "text", text });
+  }
+}
+function findMatchingBracket(text, openIdx) {
+  let i = openIdx + 1;
+  while (i < text.length) {
+    const ch = text[i];
+    if (ch === "\n") return -1;
+    if (ch === "\\" && i + 1 < text.length) {
+      i += 2;
+      continue;
+    }
+    if (ch === "`") {
+      let run = 0;
+      while (i + run < text.length && text[i + run] === "`") run++;
+      const close = findClosingBackticks(text, i + run, run);
+      if (close !== -1) {
+        i = close + run;
+        continue;
+      }
+      i += run;
+      continue;
+    }
+    if (ch === "[") return -1;
+    if (ch === "]") return i;
+    i++;
+  }
+  return -1;
+}
+function findClosingParen(text, openIdx) {
+  let depth = 1;
+  let i = openIdx + 1;
+  while (i < text.length) {
+    const ch = text[i];
+    if (ch === "\n") return -1;
+    if (ch === "\\" && i + 1 < text.length) {
+      i += 2;
+      continue;
+    }
+    if (ch === "(") {
+      depth++;
+    } else if (ch === ")") {
+      depth--;
+      if (depth === 0) return i;
+    }
+    i++;
+  }
+  return -1;
+}
+function findDelimitedSpan(text, from, marker, options) {
+  const len = marker.length;
+  const firstAfterOpen = text[from + len];
+  if (!firstAfterOpen || /\s/.test(firstAfterOpen)) return -1;
+  if (options?.forbidSameCharNeighbor && firstAfterOpen === marker[0]) return -1;
+  if (options?.wordBoundary && from > 0 && /\w/.test(text[from - 1])) return -1;
+  let i = from + len;
+  while (i + len <= text.length) {
+    const ch = text[i];
+    if (ch === "\\" && i + 1 < text.length) {
+      i += 2;
+      continue;
+    }
+    if (ch === "`") {
+      let run = 0;
+      while (i + run < text.length && text[i + run] === "`") run++;
+      const close = findClosingBackticks(text, i + run, run);
+      if (close !== -1) {
+        i = close + run;
+        continue;
+      }
+      i += run;
+      continue;
+    }
+    if (text.startsWith(marker, i)) {
+      const beforeClose = text[i - 1];
+      const afterClose = text[i + len];
+      const validBefore = Boolean(beforeClose && !/\s/.test(beforeClose));
+      const validNeighbor = !options?.forbidSameCharNeighbor || afterClose !== marker[0];
+      const validBoundary = !options?.wordBoundary || !afterClose || !/\w/.test(afterClose);
+      if (validBefore && validNeighbor && validBoundary && i > from + len) {
+        return i;
+      }
+    }
+    i++;
+  }
+  return -1;
+}
+function parseInlineMarkdown(text, depth = 0) {
+  if (!text) return [];
+  if (depth >= MAX_INLINE_DEPTH) return [{ type: "text", text }];
+  const tokens = [];
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i];
+    if (ch === "\\" && i + 1 < text.length && ESCAPABLE_RE.test(text[i + 1])) {
+      pushText(tokens, text[i + 1]);
+      i += 2;
+      continue;
+    }
+    if (ch === "`") {
+      let run = 0;
+      while (i + run < text.length && text[i + run] === "`") run++;
+      const close = findClosingBackticks(text, i + run, run);
+      if (close !== -1) {
+        let code = text.slice(i + run, close);
+        if (code.length >= 2 && code.startsWith(" ") && code.endsWith(" ") && code.trim().length > 0) {
+          code = code.slice(1, -1);
+        }
+        tokens.push({ type: "code", text: code });
+        i = close + run;
+        continue;
+      }
+      pushText(tokens, text.slice(i, i + run));
+      i += run;
+      continue;
+    }
+    if (ch === "[") {
+      const closeBracket = findMatchingBracket(text, i);
+      if (closeBracket !== -1 && text[closeBracket + 1] === "(") {
+        const closeParen = findClosingParen(text, closeBracket + 1);
+        if (closeParen !== -1) {
+          const rawLabel = text.slice(i + 1, closeBracket);
+          const rawHref = text.slice(closeBracket + 2, closeParen).trim();
+          const kind = /^https?:\/\//i.test(rawHref) ? "external" : /^file:\/\//i.test(rawHref) ? "file" : null;
+          if (kind && rawLabel) {
+            const label = rawLabel.replace(/^`([^`]+)`$/, "$1");
+            tokens.push({ type: "link", label, href: rawHref, kind });
+            i = closeParen + 1;
+            continue;
+          }
+        }
+      }
+    }
+    if ((ch === "h" || ch === "H") && (i === 0 || !/\w/.test(text[i - 1]))) {
+      const match = BARE_URL_RE.exec(text.slice(i));
+      if (match) {
+        const url = match[0].replace(/[.,;:!?]+$/, "");
+        if (url.length > 8) {
+          tokens.push({ type: "link", label: url, href: url, kind: "external" });
+          i += url.length;
+          continue;
+        }
+      }
+    }
+    if (text.startsWith("***", i)) {
+      const close = findDelimitedSpan(text, i, "***", {
+        forbidSameCharNeighbor: true
+      });
+      if (close !== -1) {
+        const inner = text.slice(i + 3, close);
+        tokens.push({
+          type: "strong",
+          children: [{ type: "em", children: parseInlineMarkdown(inner, depth + 1) }]
+        });
+        i = close + 3;
+        continue;
+      }
+    }
+    if (text.startsWith("**", i)) {
+      const close = findDelimitedSpan(text, i, "**", {
+        forbidSameCharNeighbor: true
+      });
+      if (close !== -1) {
+        tokens.push({
+          type: "strong",
+          children: parseInlineMarkdown(text.slice(i + 2, close), depth + 1)
+        });
+        i = close + 2;
+        continue;
+      }
+    }
+    if (text.startsWith("__", i)) {
+      const close = findDelimitedSpan(text, i, "__", {
+        wordBoundary: true,
+        forbidSameCharNeighbor: true
+      });
+      if (close !== -1) {
+        tokens.push({
+          type: "strong",
+          children: parseInlineMarkdown(text.slice(i + 2, close), depth + 1)
+        });
+        i = close + 2;
+        continue;
+      }
+    }
+    if (text.startsWith("~~", i)) {
+      const close = findDelimitedSpan(text, i, "~~", {
+        forbidSameCharNeighbor: true
+      });
+      if (close !== -1) {
+        tokens.push({
+          type: "del",
+          children: parseInlineMarkdown(text.slice(i + 2, close), depth + 1)
+        });
+        i = close + 2;
+        continue;
+      }
+    }
+    if (ch === "*") {
+      const close = findDelimitedSpan(text, i, "*", {
+        forbidSameCharNeighbor: true
+      });
+      if (close !== -1) {
+        tokens.push({
+          type: "em",
+          children: parseInlineMarkdown(text.slice(i + 1, close), depth + 1)
+        });
+        i = close + 1;
+        continue;
+      }
+    }
+    if (ch === "_") {
+      const close = findDelimitedSpan(text, i, "_", {
+        wordBoundary: true,
+        forbidSameCharNeighbor: true
+      });
+      if (close !== -1) {
+        tokens.push({
+          type: "em",
+          children: parseInlineMarkdown(text.slice(i + 1, close), depth + 1)
+        });
+        i = close + 1;
+        continue;
+      }
+    }
+    pushText(tokens, ch);
+    i++;
+  }
+  return tokens;
+}
+function renderInlineTokens(h, tokens, keyPrefix) {
+  return tokens.map((token, idx) => {
+    const key = `${keyPrefix}-${idx}`;
+    switch (token.type) {
+      case "text":
+        return token.text;
+      case "code":
+        return h("code", { key, className: "ba-md-code" }, token.text);
+      case "strong":
+        return h(
+          "strong",
+          { key },
+          ...renderInlineTokens(h, token.children, key)
+        );
+      case "em":
+        return h("em", { key }, ...renderInlineTokens(h, token.children, key));
+      case "del":
+        return h(
+          "del",
+          { key, className: "ba-md-del" },
+          ...renderInlineTokens(h, token.children, key)
+        );
+      case "link":
+        if (token.kind === "file") {
+          return h(
+            "span",
+            { key, className: "ba-md-file-ref", title: token.href },
+            token.label
+          );
+        }
+        return h(
+          "a",
+          {
+            key,
+            className: "ba-md-link",
+            href: token.href,
+            target: "_blank",
+            rel: "noopener noreferrer",
+            onClick: (event) => event.stopPropagation()
+          },
+          token.label
+        );
+    }
+  });
+}
+function renderFormattedLine(h, line, options) {
+  if (line.kind === "blank") return " ";
+  if (line.kind === "code-fence") {
+    const role = options?.fence?.role ?? "open";
+    if (role === "close") {
+      return h("span", {
+        className: "ba-md-fence",
+        "data-role": "close",
+        "aria-hidden": "true"
+      });
+    }
+    return h(
+      "span",
+      { className: "ba-md-fence", "data-role": "open" },
+      h("span", { className: "ba-md-fence-lang" }, options?.fence?.lang || "code")
+    );
+  }
+  if (line.kind === "code") {
+    return line.raw || " ";
+  }
+  const table = options?.table;
+  if (table) {
+    if (table.role === "separator") {
+      return h("span", {
+        className: "ba-md-table-sep",
+        "aria-hidden": "true"
+      });
+    }
+    return h(
+      "span",
+      {
+        className: "ba-md-table-row",
+        "data-role": table.role,
+        style: { gridTemplateColumns: table.colTemplate }
+      },
+      ...table.cells.map((cell, idx) => {
+        const children = cell ? renderInlineTokens(h, parseInlineMarkdown(cell), `c${idx}`) : [" "];
+        return h(
+          "span",
+          {
+            key: idx,
+            className: "ba-md-table-cell",
+            style: { textAlign: table.alignments[idx] ?? "left" }
+          },
+          ...children
+        );
+      })
+    );
+  }
+  if (line.kind === "heading") {
+    const text = line.raw.replace(/^#{1,6}\s+/, "");
+    return h(
+      "span",
+      {
+        className: "ba-md-heading",
+        "data-level": String(line.headingLevel ?? 2)
+      },
+      ...renderInlineTokens(h, parseInlineMarkdown(text), "h")
+    );
+  }
+  if (line.kind === "text" && HR_RE.test(line.raw)) {
+    return h("span", { className: "ba-md-hr", "aria-hidden": "true" });
+  }
+  if (line.kind === "list") {
+    const match = LIST_DETAIL_RE.exec(line.raw);
+    if (match) {
+      const indent = match[1] ?? "";
+      const bullet = match[2];
+      const ordered = match[3];
+      const checked = match[4];
+      const body = match[5] ?? "";
+      const indentLevel = Math.min(
+        6,
+        Math.floor(indent.replace(/\t/g, "  ").length / 2)
+      );
+      const markerEl = checked ? h(
+        "span",
+        {
+          className: "ba-md-check",
+          "data-checked": checked.toLowerCase() === "x" ? "true" : "false"
+        },
+        checked.toLowerCase() === "x" ? "\u2611" : "\u2610"
+      ) : h("span", { className: "ba-md-list-marker" }, ordered ?? (bullet ? "\u2022" : "\u2022"));
+      return h(
+        "span",
+        {
+          className: "ba-md-list",
+          ...indentLevel > 0 ? { style: { paddingLeft: `${indentLevel * 16}px` } } : {}
+        },
+        markerEl,
+        h(
+          "span",
+          { className: "ba-md-list-body" },
+          ...renderInlineTokens(h, parseInlineMarkdown(body), "li")
+        )
+      );
+    }
+  }
+  if (line.kind === "quote") {
+    const text = line.raw.replace(/^\s*(?:>\s*)+/, "");
+    const children = text ? renderInlineTokens(h, parseInlineMarkdown(text), "q") : [" "];
+    return h("span", { className: "ba-md-quote" }, ...children);
+  }
+  const rendered = renderInlineTokens(h, parseInlineMarkdown(line.raw), "t");
+  return rendered.length ? rendered : " ";
+}
 
 // src/model.ts
 var HEADING_RE = /^(#{1,6})\s+\S/;
@@ -1269,16 +2023,17 @@ function keepFocus(event) {
   event.preventDefault();
 }
 var FULLSCREEN_STORAGE_KEY = "com.iloveitaly.annotate.fullscreen";
-function readFullscreenPreference() {
+var RAW_MARKDOWN_STORAGE_KEY = "com.iloveitaly.annotate.rawMarkdown";
+function readBoolPreference(key) {
   try {
-    return globalThis.localStorage?.getItem(FULLSCREEN_STORAGE_KEY) === "true";
+    return globalThis.localStorage?.getItem(key) === "true";
   } catch {
     return false;
   }
 }
-function writeFullscreenPreference(next) {
+function writeBoolPreference(key, next) {
   try {
-    globalThis.localStorage?.setItem(FULLSCREEN_STORAGE_KEY, next ? "true" : "false");
+    globalThis.localStorage?.setItem(key, next ? "true" : "false");
   } catch {
   }
 }
@@ -1317,12 +2072,22 @@ function createAnnotateQuickView(ctx, bridge, consumeRequest) {
     const [confirmDiscard, setConfirmDiscard] = React.useState(false);
     const [busy, setBusy] = React.useState(false);
     const [fullscreen, setFullscreen] = React.useState(
-      () => readFullscreenPreference()
+      () => readBoolPreference(FULLSCREEN_STORAGE_KEY)
+    );
+    const [rawMarkdown, setRawMarkdown] = React.useState(
+      () => readBoolPreference(RAW_MARKDOWN_STORAGE_KEY)
     );
     const toggleFullscreen = () => {
       setFullscreen((prev) => {
         const next = !prev;
-        writeFullscreenPreference(next);
+        writeBoolPreference(FULLSCREEN_STORAGE_KEY, next);
+        return next;
+      });
+    };
+    const toggleRawMarkdown = () => {
+      setRawMarkdown((prev) => {
+        const next = !prev;
+        writeBoolPreference(RAW_MARKDOWN_STORAGE_KEY, next);
         return next;
       });
     };
@@ -1339,6 +2104,14 @@ function createAnnotateQuickView(ctx, bridge, consumeRequest) {
     const parsedLines = React.useMemo(
       () => parseMessageLines(currentMessage?.content ?? ""),
       [currentMessage?.content]
+    );
+    const tableLines = React.useMemo(
+      () => analyzeTableLines(parsedLines),
+      [parsedLines]
+    );
+    const codeFences = React.useMemo(
+      () => analyzeCodeFences(parsedLines),
+      [parsedLines]
     );
     const currentAnnotations = currentMessage ? annotationsByMessage[currentMessage.id] ?? [] : [];
     const activeTargetNotes = React.useMemo(() => {
@@ -1860,6 +2633,12 @@ function createAnnotateQuickView(ctx, bridge, consumeRequest) {
         toggleFullscreen();
         return;
       }
+      if (key === "m" && !mod && !event.altKey && !event.shiftKey) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        toggleRawMarkdown();
+        return;
+      }
       if (key === "Enter" && mod && !event.shiftKey && mode !== "threads") {
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -2165,7 +2944,8 @@ function createAnnotateQuickView(ctx, bridge, consumeRequest) {
         ref: rootRef,
         tabIndex: -1,
         "data-iloveitaly-annotate": "root",
-        "data-fullscreen": fullscreen ? "true" : "false"
+        "data-fullscreen": fullscreen ? "true" : "false",
+        "data-raw": rawMarkdown ? "true" : "false"
       },
       // Header
       h(
@@ -2195,6 +2975,19 @@ function createAnnotateQuickView(ctx, bridge, consumeRequest) {
         h(
           "div",
           { className: "ba-header-actions" },
+          mode === "annotate" ? h(
+            "button",
+            {
+              type: "button",
+              className: "ba-btn",
+              title: rawMarkdown ? "Show formatted Markdown (m)" : "Show raw Markdown source (m)",
+              "aria-pressed": rawMarkdown ? "true" : "false",
+              onMouseDown: keepFocus,
+              onClick: toggleRawMarkdown
+            },
+            rawMarkdown ? "Formatted " : "Raw ",
+            h("span", { className: "ba-kbd" }, "m")
+          ) : null,
           h(
             "button",
             {
@@ -2385,6 +3178,8 @@ function createAnnotateQuickView(ctx, bridge, consumeRequest) {
           );
           const verdictTone = covering ? covering.verdict ?? "comment" : void 0;
           const endingNotes = notesEndingAt.get(line.index) ?? [];
+          const tableInfo = rawMarkdown ? void 0 : tableLines.get(line.index);
+          const fenceInfo = rawMarkdown ? void 0 : codeFences.get(line.index);
           return h(
             "div",
             {
@@ -2395,6 +3190,7 @@ function createAnnotateQuickView(ctx, bridge, consumeRequest) {
               className: "ba-line-wrap",
               "data-active": isActive ? "true" : "false",
               "data-selected": isSelected ? "true" : "false",
+              ...tableInfo ? { "data-table-role": tableInfo.role } : {},
               ...verdictTone ? { "data-verdict": verdictTone } : {}
             },
             h(
@@ -2414,7 +3210,10 @@ function createAnnotateQuickView(ctx, bridge, consumeRequest) {
                   className: "ba-line-text",
                   "data-kind": line.kind
                 },
-                line.raw || " "
+                rawMarkdown ? line.raw || " " : renderFormattedLine(h, line, {
+                  ...tableInfo ? { table: tableInfo } : {},
+                  ...fenceInfo ? { fence: fenceInfo } : {}
+                })
               ),
               isActive && !editor && line.kind !== "blank" ? h(
                 "span",
@@ -2657,6 +3456,7 @@ function createAnnotateQuickView(ctx, bridge, consumeRequest) {
           h("span", { key: "y" }, h("span", { className: "ba-kbd" }, "y"), " copy"),
           h("span", { key: "t" }, h("span", { className: "ba-kbd" }, "t"), " threads"),
           h("span", { key: "r" }, h("span", { className: "ba-kbd" }, "r"), " replies"),
+          h("span", { key: "md" }, h("span", { className: "ba-kbd" }, "m"), rawMarkdown ? " formatted" : " raw"),
           h("span", { key: "full" }, h("span", { className: "ba-kbd" }, "f"), fullscreen ? " compact" : " full"),
           h("span", { key: "ins" }, h("span", { className: "ba-kbd" }, "\u21E7\u21B5"), " insert"),
           h("span", { key: "snd" }, h("span", { className: "ba-kbd" }, "\u2318\u21B5"), " send")
