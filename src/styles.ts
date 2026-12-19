@@ -1,6 +1,24 @@
 // Scoped CSS using Buzz design tokens with clean light/dark fallbacks.
 
 export const ANNOTATE_STYLES = `
+.buzz-dialog:has([data-iloveitaly-annotate="root"]) {
+  --dialog-top: 2.5rem;
+  --dialog-available-height: calc(100dvh - 5rem);
+  width: min(76rem, calc(100vw - 3rem));
+  max-width: none;
+  height: min(56rem, var(--dialog-available-height));
+  max-height: var(--dialog-available-height);
+}
+
+.buzz-dialog:has([data-iloveitaly-annotate="root"][data-fullscreen="true"]) {
+  --dialog-top: 1rem;
+  --dialog-available-height: calc(100dvh - 2rem);
+  width: calc(100vw - 2rem);
+  max-width: none;
+  height: var(--dialog-available-height);
+  max-height: var(--dialog-available-height);
+}
+
 [data-iloveitaly-annotate="root"] {
   display: flex;
   flex-direction: column;
@@ -100,15 +118,17 @@ export const ANNOTATE_STYLES = `
 }
 
 .ba-btn-primary {
-  background: var(--affordance-accent, #2563eb);
+  background: var(--affordance-accent-prominent, var(--affordance-prominent, #2563eb));
   border-color: transparent;
-  color: #fff;
+  color: var(--text-on-accent, var(--text-on-prominent, #fff));
   font-weight: 500;
 }
 
 .ba-btn-primary:hover:not(:disabled) {
-  filter: brightness(1.08);
-  background: var(--affordance-accent, #2563eb);
+  background: var(
+    --affordance-accent-prominent-hover,
+    var(--affordance-prominent-hover, #1d4ed8)
+  );
 }
 
 .ba-btn-yes {

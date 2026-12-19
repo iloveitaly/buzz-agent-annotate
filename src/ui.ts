@@ -86,6 +86,24 @@ function keepFocus(event: { preventDefault(): void }): void {
   event.preventDefault();
 }
 
+const FULLSCREEN_STORAGE_KEY = "com.iloveitaly.annotate.fullscreen";
+
+function readFullscreenPreference(): boolean {
+  try {
+    return globalThis.localStorage?.getItem(FULLSCREEN_STORAGE_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+
+function writeFullscreenPreference(next: boolean): void {
+  try {
+    globalThis.localStorage?.setItem(FULLSCREEN_STORAGE_KEY, next ? "true" : "false");
+  } catch {
+    // Ignore storage failures in restricted contexts.
+  }
+}
+
 export function createAnnotateQuickView(
   ctx: BuzzContext,
   bridge: ComposerBridge,
@@ -138,6 +156,17 @@ export function createAnnotateQuickView(
     const [status, setStatus] = React.useState<StatusBanner | null>(null);
     const [confirmDiscard, setConfirmDiscard] = React.useState(false);
     const [busy, setBusy] = React.useState(false);
+    const [fullscreen, setFullscreen] = React.useState<boolean>(() =>
+      readFullscreenPreference(),
+    );
+
+    const toggleFullscreen = () => {
+      setFullscreen((prev) => {
+        const next = !prev;
+        writeFullscreenPreference(next);
+        return next;
+      });
+    };
 
     const rootRef = React.useRef<HTMLDivElement | null>(null);
     const textareaRef = React.useRef<HTMLTextAreaElement | null>(null);
@@ -753,6 +782,13 @@ export function createAnnotateQuickView(
         return;
       }
 
+      if (key === "f" && !mod && !event.altKey && !event.shiftKey) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        toggleFullscreen();
+        return;
+      }
+
       // 3. Global delivery chords (work in annotate, preview, and picker modes).
       if (key === "Enter" && mod && !event.shiftKey && mode !== "threads") {
         event.preventDefault();
@@ -1083,6 +1119,7 @@ export function createAnnotateQuickView(
         ref: rootRef,
         tabIndex: -1,
         "data-iloveitaly-annotate": "root",
+        "data-fullscreen": fullscreen ? "true" : "false",
       },
       // Header
       h(
@@ -1124,6 +1161,19 @@ export function createAnnotateQuickView(
         h(
           "div",
           { className: "ba-header-actions" },
+          h(
+            "button",
+            {
+              type: "button",
+              className: "ba-btn",
+              title: fullscreen ? "Exit fullscreen (f)" : "Expand to fullscreen (f)",
+              "aria-pressed": fullscreen ? "true" : "false",
+              onMouseDown: keepFocus,
+              onClick: toggleFullscreen,
+            },
+            fullscreen ? "Compact " : "Full ",
+            h("span", { className: "ba-kbd" }, "f"),
+          ),
           h(
             "button",
             {
@@ -1648,6 +1698,7 @@ export function createAnnotateQuickView(
                 mode === "threads" ? " open thread" : " open reply",
               ),
               h("span", { key: "back" }, h("span", { className: "ba-kbd" }, "Esc"), " back"),
+              h("span", { key: "full" }, h("span", { className: "ba-kbd" }, "f"), fullscreen ? " compact" : " full"),
             ]
           : [
               h("span", { key: "jk" }, h("span", { className: "ba-kbd" }, "j/k"), " move"),
@@ -1661,6 +1712,7 @@ export function createAnnotateQuickView(
               h("span", { key: "y" }, h("span", { className: "ba-kbd" }, "y"), " copy"),
               h("span", { key: "t" }, h("span", { className: "ba-kbd" }, "t"), " threads"),
               h("span", { key: "r" }, h("span", { className: "ba-kbd" }, "r"), " replies"),
+              h("span", { key: "full" }, h("span", { className: "ba-kbd" }, "f"), fullscreen ? " compact" : " full"),
               h("span", { key: "ins" }, h("span", { className: "ba-kbd" }, "⇧↵"), " insert"),
               h("span", { key: "snd" }, h("span", { className: "ba-kbd" }, "⌘↵"), " send"),
             ],

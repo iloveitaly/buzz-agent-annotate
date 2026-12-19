@@ -175,6 +175,24 @@ function targetFromFocus(focus) {
 
 // src/styles.ts
 var ANNOTATE_STYLES = `
+.buzz-dialog:has([data-iloveitaly-annotate="root"]) {
+  --dialog-top: 2.5rem;
+  --dialog-available-height: calc(100dvh - 5rem);
+  width: min(76rem, calc(100vw - 3rem));
+  max-width: none;
+  height: min(56rem, var(--dialog-available-height));
+  max-height: var(--dialog-available-height);
+}
+
+.buzz-dialog:has([data-iloveitaly-annotate="root"][data-fullscreen="true"]) {
+  --dialog-top: 1rem;
+  --dialog-available-height: calc(100dvh - 2rem);
+  width: calc(100vw - 2rem);
+  max-width: none;
+  height: var(--dialog-available-height);
+  max-height: var(--dialog-available-height);
+}
+
 [data-iloveitaly-annotate="root"] {
   display: flex;
   flex-direction: column;
@@ -274,15 +292,17 @@ var ANNOTATE_STYLES = `
 }
 
 .ba-btn-primary {
-  background: var(--affordance-accent, #2563eb);
+  background: var(--affordance-accent-prominent, var(--affordance-prominent, #2563eb));
   border-color: transparent;
-  color: #fff;
+  color: var(--text-on-accent, var(--text-on-prominent, #fff));
   font-weight: 500;
 }
 
 .ba-btn-primary:hover:not(:disabled) {
-  filter: brightness(1.08);
-  background: var(--affordance-accent, #2563eb);
+  background: var(
+    --affordance-accent-prominent-hover,
+    var(--affordance-prominent-hover, #1d4ed8)
+  );
 }
 
 .ba-btn-yes {
@@ -1248,6 +1268,20 @@ function sameTarget(a, b) {
 function keepFocus(event) {
   event.preventDefault();
 }
+var FULLSCREEN_STORAGE_KEY = "com.iloveitaly.annotate.fullscreen";
+function readFullscreenPreference() {
+  try {
+    return globalThis.localStorage?.getItem(FULLSCREEN_STORAGE_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+function writeFullscreenPreference(next) {
+  try {
+    globalThis.localStorage?.setItem(FULLSCREEN_STORAGE_KEY, next ? "true" : "false");
+  } catch {
+  }
+}
 function createAnnotateQuickView(ctx, bridge, consumeRequest) {
   const React = ctx.react;
   const h = React.createElement;
@@ -1282,6 +1316,16 @@ function createAnnotateQuickView(ctx, bridge, consumeRequest) {
     const [status, setStatus] = React.useState(null);
     const [confirmDiscard, setConfirmDiscard] = React.useState(false);
     const [busy, setBusy] = React.useState(false);
+    const [fullscreen, setFullscreen] = React.useState(
+      () => readFullscreenPreference()
+    );
+    const toggleFullscreen = () => {
+      setFullscreen((prev) => {
+        const next = !prev;
+        writeFullscreenPreference(next);
+        return next;
+      });
+    };
     const rootRef = React.useRef(null);
     const textareaRef = React.useRef(null);
     const filterInputRef = React.useRef(null);
@@ -1810,6 +1854,12 @@ function createAnnotateQuickView(ctx, bridge, consumeRequest) {
         }
         return;
       }
+      if (key === "f" && !mod && !event.altKey && !event.shiftKey) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        toggleFullscreen();
+        return;
+      }
       if (key === "Enter" && mod && !event.shiftKey && mode !== "threads") {
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -2114,7 +2164,8 @@ function createAnnotateQuickView(ctx, bridge, consumeRequest) {
       {
         ref: rootRef,
         tabIndex: -1,
-        "data-iloveitaly-annotate": "root"
+        "data-iloveitaly-annotate": "root",
+        "data-fullscreen": fullscreen ? "true" : "false"
       },
       // Header
       h(
@@ -2144,6 +2195,19 @@ function createAnnotateQuickView(ctx, bridge, consumeRequest) {
         h(
           "div",
           { className: "ba-header-actions" },
+          h(
+            "button",
+            {
+              type: "button",
+              className: "ba-btn",
+              title: fullscreen ? "Exit fullscreen (f)" : "Expand to fullscreen (f)",
+              "aria-pressed": fullscreen ? "true" : "false",
+              onMouseDown: keepFocus,
+              onClick: toggleFullscreen
+            },
+            fullscreen ? "Compact " : "Full ",
+            h("span", { className: "ba-kbd" }, "f")
+          ),
           h(
             "button",
             {
@@ -2579,7 +2643,8 @@ function createAnnotateQuickView(ctx, bridge, consumeRequest) {
             h("span", { className: "ba-kbd" }, "\u21B5"),
             mode === "threads" ? " open thread" : " open reply"
           ),
-          h("span", { key: "back" }, h("span", { className: "ba-kbd" }, "Esc"), " back")
+          h("span", { key: "back" }, h("span", { className: "ba-kbd" }, "Esc"), " back"),
+          h("span", { key: "full" }, h("span", { className: "ba-kbd" }, "f"), fullscreen ? " compact" : " full")
         ] : [
           h("span", { key: "jk" }, h("span", { className: "ba-kbd" }, "j/k"), " move"),
           h("span", { key: "sec" }, h("span", { className: "ba-kbd" }, "[[/]]"), " items"),
@@ -2592,6 +2657,7 @@ function createAnnotateQuickView(ctx, bridge, consumeRequest) {
           h("span", { key: "y" }, h("span", { className: "ba-kbd" }, "y"), " copy"),
           h("span", { key: "t" }, h("span", { className: "ba-kbd" }, "t"), " threads"),
           h("span", { key: "r" }, h("span", { className: "ba-kbd" }, "r"), " replies"),
+          h("span", { key: "full" }, h("span", { className: "ba-kbd" }, "f"), fullscreen ? " compact" : " full"),
           h("span", { key: "ins" }, h("span", { className: "ba-kbd" }, "\u21E7\u21B5"), " insert"),
           h("span", { key: "snd" }, h("span", { className: "ba-kbd" }, "\u2318\u21B5"), " send")
         ]

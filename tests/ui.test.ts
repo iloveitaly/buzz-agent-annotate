@@ -156,6 +156,7 @@ let root: Root;
 
 beforeEach(() => {
   (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
+  localStorage.clear();
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -427,5 +428,48 @@ describe("AnnotateQuickView keyboard workflows", () => {
 
     expect(container.textContent).toContain("Initial findings summary");
     expect(container.querySelector(".ba-filter-input")).toBeNull();
+  });
+
+  it("toggles fullscreen with f, skips f inside inline editors, and persists preference", async () => {
+    await mountAnnotator();
+
+    const getRootEl = () =>
+      container.querySelector('[data-iloveitaly-annotate="root"]') as HTMLDivElement;
+
+    expect(getRootEl().getAttribute("data-fullscreen")).toBe("false");
+
+    // Pressing f toggles fullscreen and saves to localStorage.
+    await act(async () => {
+      pressKey("f");
+    });
+    expect(getRootEl().getAttribute("data-fullscreen")).toBe("true");
+    expect(localStorage.getItem("com.iloveitaly.annotate.fullscreen")).toBe("true");
+
+    // Inside an inline comment editor, typing f must NOT toggle fullscreen.
+    await act(async () => {
+      pressKey("Enter");
+    });
+    expect(container.querySelector("textarea")).toBeTruthy();
+    await act(async () => {
+      pressKey("f");
+    });
+    expect(getRootEl().getAttribute("data-fullscreen")).toBe("true");
+    await act(async () => {
+      pressKey("Escape");
+    });
+
+    // Unmount and remount: preference is restored from localStorage, and f toggles it back.
+    await act(async () => {
+      root.unmount();
+    });
+    root = createRoot(container);
+    await mountAnnotator();
+    expect(getRootEl().getAttribute("data-fullscreen")).toBe("true");
+
+    await act(async () => {
+      pressKey("f");
+    });
+    expect(getRootEl().getAttribute("data-fullscreen")).toBe("false");
+    expect(localStorage.getItem("com.iloveitaly.annotate.fullscreen")).toBe("false");
   });
 });
