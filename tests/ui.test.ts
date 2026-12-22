@@ -4,7 +4,10 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BuzzContext, ReactLike, RelayEvent, RelaySession } from "../src/buzz-types";
-import { createComposerBridge } from "../src/composer-bridge";
+import {
+  createComposerBridge,
+  resolveSelectedMessage,
+} from "../src/composer-bridge";
 import { createAnnotateQuickView, type OpenRequest } from "../src/ui";
 
 const AGENT = "a".repeat(64);
@@ -548,5 +551,30 @@ describe("AnnotateQuickView keyboard workflows", () => {
     expect(localStorage.getItem("com.iloveitaly.annotate.rawMarkdown")).toBe("true");
     expect(container.querySelector(".ba-md-table-row")).toBeNull();
     expect(container.textContent).toContain("[onepassword.md](file:///tmp/onepassword.md)");
+  });
+
+  it("defaults to the currently selected message in the DOM instead of the latest reply", async () => {
+    const selectedRow = document.createElement("div");
+    selectedRow.setAttribute("data-message-id", THREAD_A_OLDER);
+    selectedRow.tabIndex = -1;
+    selectedRow.textContent = "Initial findings summary";
+    document.body.append(selectedRow);
+    selectedRow.focus();
+
+    try {
+      const selected = resolveSelectedMessage(document);
+      expect(selected?.messageId).toBe(THREAD_A_OLDER);
+
+      await mountAnnotator({
+        target: { scope: "origin", channelId: "chan-1", threadId: THREAD_A },
+        ...(selected ? { preferredMessageId: selected.messageId } : {}),
+      });
+
+      // Should land on THREAD_A_OLDER ("Initial findings summary"), index 2 / 3 (oldest) rather than newest.
+      expect(container.textContent).toContain("Initial findings summary");
+      expect(container.textContent).not.toContain("Check Morning volume");
+    } finally {
+      selectedRow.remove();
+    }
   });
 });

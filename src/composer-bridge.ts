@@ -31,6 +31,13 @@ export type DeliveryResult = Readonly<{
   destination: "thread" | "channel" | "clipboard" | "none";
 }>;
 
+const HEX_64 = /^[0-9a-f]{64}$/i;
+
+export type SelectedMessageInfo = Readonly<{
+  messageId: string;
+  element: HTMLElement;
+}>;
+
 const keyFor = (scope: string, channelId: string, threadRootId?: string) =>
   `${scope}::${channelId}::${threadRootId ?? ""}`;
 
@@ -50,6 +57,57 @@ function composerContainer(element: HTMLElement | null): HTMLElement | null {
       "[data-composer], form, [role='dialog'], [data-panel-workspace], [data-main-workspace], [data-solo-focus-pane]",
     ) ?? element.parentElement
   );
+}
+
+function workspacePaneContainer(element: HTMLElement | null): HTMLElement | null {
+  if (!element) return null;
+  return element.closest<HTMLElement>(
+    "[role='dialog'], [data-panel-workspace], [data-main-workspace], [data-solo-focus-pane]",
+  );
+}
+
+function selectedMessageRow(
+  node: Node | null | undefined,
+): SelectedMessageInfo | undefined {
+  if (!node) return undefined;
+  const el =
+    typeof Element !== "undefined" && node instanceof Element
+      ? node
+      : node.parentElement;
+  const row = el?.closest<HTMLElement>("[data-message-id]") ?? null;
+  if (!row || !row.isConnected) return undefined;
+  if (
+    row.closest(
+      '[inert], [hidden], [aria-hidden="true"], [data-iloveitaly-annotate="root"]',
+    )
+  ) {
+    return undefined;
+  }
+  const id = row.dataset.messageId?.trim();
+  if (!id || !HEX_64.test(id)) return undefined;
+  return { messageId: id.toLowerCase(), element: row };
+}
+
+/**
+ * Resolves a message row currently focused via keyboard selection or containing
+ * a non-collapsed text highlight inside the Buzz UI.
+ */
+export function resolveSelectedMessage(
+  doc: Document | undefined = typeof document !== "undefined" ? document : undefined,
+): SelectedMessageInfo | undefined {
+  if (!doc) return undefined;
+  const focused = selectedMessageRow(doc.activeElement);
+  if (focused) return focused;
+
+  const selection =
+    doc.defaultView?.getSelection?.() ?? globalThis.getSelection?.();
+  if (selection && !selection.isCollapsed) {
+    return (
+      selectedMessageRow(selection.anchorNode) ??
+      selectedMessageRow(selection.focusNode)
+    );
+  }
+  return undefined;
 }
 
 export async function writeClipboard(
@@ -131,14 +189,30 @@ export function createComposerBridge() {
     const focus = ctx.reflect.get("conversationFocus")?.snapshot();
 
     // 1. If keyboard focus is directly inside a mounted composer container, use it immediately.
+    const sortedHandles = [...handles.values()].sort(
+      (a, b) => Number(Boolean(b.threadRootId)) - Number(Boolean(a.threadRootId)),
+    );
     if (typeof Node !== "undefined" && activeEl instanceof Node) {
       // Check thread composers first since an inline thread sheet sits inside the main workspace.
-      const sorted = [...handles.values()].sort(
-        (a, b) => Number(Boolean(b.threadRootId)) - Number(Boolean(a.threadRootId)),
-      );
-      for (const handle of sorted) {
+      for (const handle of sortedHandles) {
         const container = composerContainer(handle.getElement());
         if (container && container.contains(activeEl) && isVisible(handle.getElement())) {
+          return {
+            scope: handle.scope,
+            channelId: handle.channelId,
+            ...(handle.threadRootId ? { threadId: handle.threadRootId } : {}),
+          };
+        }
+      }
+    }
+
+    // 1b. If a message row is selected or text-highlighted, prefer the pane holding it.
+    const selected = resolveSelectedMessage();
+    if (selected) {
+      for (const handle of sortedHandles) {
+        if (!isVisible(handle.getElement())) continue;
+        const pane = workspacePaneContainer(handle.getElement());
+        if (pane && pane.contains(selected.element)) {
           return {
             scope: handle.scope,
             channelId: handle.channelId,
@@ -241,6 +315,7 @@ export function createComposerBridge() {
     markFocused,
     observeFocusIn,
     findHandle,
+    resolveSelectedMessage,
     resolveActiveTarget,
     deliverToComposer,
   };

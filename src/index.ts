@@ -81,13 +81,16 @@ export function apply(ctx: BuzzContext): void {
   const openAnnotator = (request?: Partial<OpenRequest>) => {
     if (typeof ctx.pages.openQuickView !== "function") return;
     const resolvedTarget = request?.target ?? bridge.resolveActiveTarget(ctx);
+    const preferredMessageId =
+      request?.preferredMessageId ??
+      (request?.initialMode === "threads"
+        ? undefined
+        : bridge.resolveSelectedMessage()?.messageId);
     pendingRequest = resolvedTarget
       ? {
           target: resolvedTarget,
           ...(request?.initialMode ? { initialMode: request.initialMode } : {}),
-          ...(request?.preferredMessageId
-            ? { preferredMessageId: request.preferredMessageId }
-            : {}),
+          ...(preferredMessageId ? { preferredMessageId } : {}),
           ...(request?.fallbackMessage
             ? { fallbackMessage: request.fallbackMessage }
             : {}),

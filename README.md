@@ -21,7 +21,7 @@ buzz://plugin-install?repository=https%3A%2F%2Fgithub.com%2Filoveitaly%2Fbuzz-ag
 
 ## Open the annotator
 
-- **Annotate latest message**: press **`Ctrl+Shift+R`** on macOS (`Ctrl+Shift+D` on Windows/Linux) inside any channel, Solo chat, DM, or thread.
+- **Annotate selected or latest message**: press **`Ctrl+Shift+R`** on macOS (`Ctrl+Shift+D` on Windows/Linux) inside any channel, Solo chat, DM, or thread. If a message row is keyboard-selected or has highlighted text, the annotator opens directly on that message; otherwise it opens on the latest message.
 - **Pick a different thread / conversation**: press **`Ctrl+Shift+T`** on macOS (`Ctrl+Shift+Alt+D` elsewhere) — or press **`t`** anytime inside the annotator to switch threads.
 - **Hover toolbar / message menu**: click the pencil **Annotate message** button in any message's hover toolbar (or right-click → **Annotate message**).
 - Both shortcuts are registered natively in **Buzz → Settings → Shortcuts** and can be rebound anytime.

@@ -1,4 +1,5 @@
 // src/composer-bridge.ts
+var HEX_64 = /^[0-9a-f]{64}$/i;
 var keyFor = (scope, channelId, threadRootId) => `${scope}::${channelId}::${threadRootId ?? ""}`;
 function isVisible(element) {
   if (!element || !element.isConnected) return false;
@@ -12,6 +13,36 @@ function composerContainer(element) {
   return element.closest(
     "[data-composer], form, [role='dialog'], [data-panel-workspace], [data-main-workspace], [data-solo-focus-pane]"
   ) ?? element.parentElement;
+}
+function workspacePaneContainer(element) {
+  if (!element) return null;
+  return element.closest(
+    "[role='dialog'], [data-panel-workspace], [data-main-workspace], [data-solo-focus-pane]"
+  );
+}
+function selectedMessageRow(node) {
+  if (!node) return void 0;
+  const el = typeof Element !== "undefined" && node instanceof Element ? node : node.parentElement;
+  const row = el?.closest("[data-message-id]") ?? null;
+  if (!row || !row.isConnected) return void 0;
+  if (row.closest(
+    '[inert], [hidden], [aria-hidden="true"], [data-iloveitaly-annotate="root"]'
+  )) {
+    return void 0;
+  }
+  const id = row.dataset.messageId?.trim();
+  if (!id || !HEX_64.test(id)) return void 0;
+  return { messageId: id.toLowerCase(), element: row };
+}
+function resolveSelectedMessage(doc = typeof document !== "undefined" ? document : void 0) {
+  if (!doc) return void 0;
+  const focused = selectedMessageRow(doc.activeElement);
+  if (focused) return focused;
+  const selection = doc.defaultView?.getSelection?.() ?? globalThis.getSelection?.();
+  if (selection && !selection.isCollapsed) {
+    return selectedMessageRow(selection.anchorNode) ?? selectedMessageRow(selection.focusNode);
+  }
+  return void 0;
 }
 async function writeClipboard(host, text) {
   if (!text) return false;
@@ -69,13 +100,27 @@ function createComposerBridge() {
   function resolveActiveTarget(ctx) {
     const activeEl = typeof document !== "undefined" ? document.activeElement : null;
     const focus = ctx.reflect.get("conversationFocus")?.snapshot();
+    const sortedHandles = [...handles.values()].sort(
+      (a, b) => Number(Boolean(b.threadRootId)) - Number(Boolean(a.threadRootId))
+    );
     if (typeof Node !== "undefined" && activeEl instanceof Node) {
-      const sorted = [...handles.values()].sort(
-        (a, b) => Number(Boolean(b.threadRootId)) - Number(Boolean(a.threadRootId))
-      );
-      for (const handle of sorted) {
+      for (const handle of sortedHandles) {
         const container = composerContainer(handle.getElement());
         if (container && container.contains(activeEl) && isVisible(handle.getElement())) {
+          return {
+            scope: handle.scope,
+            channelId: handle.channelId,
+            ...handle.threadRootId ? { threadId: handle.threadRootId } : {}
+          };
+        }
+      }
+    }
+    const selected = resolveSelectedMessage();
+    if (selected) {
+      for (const handle of sortedHandles) {
+        if (!isVisible(handle.getElement())) continue;
+        const pane = workspacePaneContainer(handle.getElement());
+        if (pane && pane.contains(selected.element)) {
           return {
             scope: handle.scope,
             channelId: handle.channelId,
@@ -161,6 +206,7 @@ function createComposerBridge() {
     markFocused,
     observeFocusIn,
     findHandle,
+    resolveSelectedMessage,
     resolveActiveTarget,
     deliverToComposer
   };
@@ -1660,7 +1706,7 @@ function summarizeMessage(content, maxLength = 96) {
 }
 
 // src/messages.ts
-var HEX_64 = /^[0-9a-f]{64}$/;
+var HEX_642 = /^[0-9a-f]{64}$/;
 var SUB_SECOND = /^(0|[1-9]\d{0,2})$/;
 var MESSAGE_KINDS = [9, 40002];
 var EDIT_KIND = 40003;
@@ -1683,7 +1729,7 @@ function isChannelBroadcast(event) {
   return event.tags.some((tag) => tag[0] === "broadcast" && tag[1] === "1");
 }
 function threadRootOf(event) {
-  const eTags = event.tags.filter((tag) => tag[0] === "e" && HEX_64.test(tag[1] ?? ""));
+  const eTags = event.tags.filter((tag) => tag[0] === "e" && HEX_642.test(tag[1] ?? ""));
   const explicitRoot = eTags.find((tag) => tag[3] === "root")?.[1];
   if (explicitRoot) return explicitRoot;
   const replyTag = eTags.find((tag) => tag[3] === "reply")?.[1];
@@ -1699,7 +1745,7 @@ function relayedFromTag(event) {
   const matches = event.tags.filter((tag) => tag[0] === "relayed-from");
   if (matches.length !== 1) return void 0;
   const candidate = matches[0]?.[1];
-  return candidate && HEX_64.test(candidate) ? candidate : void 0;
+  return candidate && HEX_642.test(candidate) ? candidate : void 0;
 }
 function resolveEffectiveAuthor(event, edit, session) {
   const active = edit ?? event;
@@ -1993,13 +2039,13 @@ function resolveReplyMentions(targetMessage, composerHandle, viewerPubkey) {
   const keys = /* @__PURE__ */ new Set();
   if (composerHandle) {
     for (const recipient of composerHandle.audienceRecipients) {
-      if (HEX_64.test(recipient.pubkey)) keys.add(recipient.pubkey);
+      if (HEX_642.test(recipient.pubkey)) keys.add(recipient.pubkey);
     }
     for (const recipient of composerHandle.recipients) {
-      if (HEX_64.test(recipient.pubkey)) keys.add(recipient.pubkey);
+      if (HEX_642.test(recipient.pubkey)) keys.add(recipient.pubkey);
     }
   }
-  if (keys.size === 0 && targetMessage?.isAgent && targetMessage.authorId !== viewerPubkey && HEX_64.test(targetMessage.authorId)) {
+  if (keys.size === 0 && targetMessage?.isAgent && targetMessage.authorId !== viewerPubkey && HEX_642.test(targetMessage.authorId)) {
     keys.add(targetMessage.authorId);
   }
   return [...keys];
@@ -3541,10 +3587,11 @@ function apply(ctx) {
   const openAnnotator = (request) => {
     if (typeof ctx.pages.openQuickView !== "function") return;
     const resolvedTarget = request?.target ?? bridge.resolveActiveTarget(ctx);
+    const preferredMessageId = request?.preferredMessageId ?? (request?.initialMode === "threads" ? void 0 : bridge.resolveSelectedMessage()?.messageId);
     pendingRequest = resolvedTarget ? {
       target: resolvedTarget,
       ...request?.initialMode ? { initialMode: request.initialMode } : {},
-      ...request?.preferredMessageId ? { preferredMessageId: request.preferredMessageId } : {},
+      ...preferredMessageId ? { preferredMessageId } : {},
       ...request?.fallbackMessage ? { fallbackMessage: request.fallbackMessage } : {}
     } : void 0;
     ctx.pages.openQuickView(QUICK_VIEW_ID);
