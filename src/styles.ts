@@ -3,7 +3,9 @@
 export const ANNOTATE_STYLES = `
 .buzz-dialog:has([data-iloveitaly-annotate="root"]) {
   --dialog-top: 3.25rem;
-  --dialog-available-height: calc(100dvh - 5rem);
+  --dialog-available-height: calc(100dvh - 4.5rem);
+  inset: 3.25rem 0 1.25rem;
+  margin: auto;
   width: min(76rem, calc(100vw - 3rem));
   max-width: none;
   height: min(56rem, var(--dialog-available-height));
@@ -11,12 +13,8 @@ export const ANNOTATE_STYLES = `
 }
 
 .buzz-dialog:has([data-iloveitaly-annotate="root"][data-fullscreen="true"]) {
-  --dialog-top: 3.25rem;
-  --dialog-available-height: calc(100dvh - 4.5rem);
   width: calc(100vw - 2.5rem);
-  max-width: none;
   height: var(--dialog-available-height);
-  max-height: var(--dialog-available-height);
 }
 
 [data-iloveitaly-annotate="root"] {
